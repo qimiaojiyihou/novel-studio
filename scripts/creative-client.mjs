@@ -15,10 +15,17 @@ export function defaultCreativeInterfaceDirectory(options = {}) {
   return path.join(defaultNovelStudioUserData(options), 'creative-interface')
 }
 
+export function referenceFileInput(file) {
+  const stat = fs.statSync(file)
+  if (!stat.isFile() || stat.size > 10 * 1024 * 1024) throw new Error('每本参考小说最多 10 MiB')
+  return { filename: path.basename(file), base64: fs.readFileSync(file).toString('base64') }
+}
+
 export async function callCreative(clientFile, operation, input = {}, requestId = '') {
   const client = read(clientFile), server = read(client.serverFile)
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(server.url)) throw new Error('创作接口地址应为本机回环地址')
-  const response = await fetch(`${server.url}/v1/call`, { method:'POST',headers:{ authorization:`Bearer ${client.token}`,'content-type':'application/json' },body:JSON.stringify({ operation,input,requestId }) })
+  const endpoint = operation === 'references.import' ? '/v1/book-import' : '/v1/call'
+  const response = await fetch(server.url + endpoint, { method:'POST',redirect:'error',headers:{ authorization:`Bearer ${client.token}`,'content-type':'application/json' },body:JSON.stringify({ operation,input,requestId }) })
   const result = await response.json()
   if (!result.ok) throw Object.assign(new Error(result.error.message),result.error)
   return result.result

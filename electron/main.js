@@ -17,6 +17,7 @@ import { readStorageConfig, writeStorageConfig, queueStorageMigration, cancelSto
 import { runStorageMigration } from './storage-migration-runner.js'
 import { CreativeInterface, CreativeMutationQueue } from './creative-interface.js'
 import { readCreativeSnapshot } from './creative-snapshot.js'
+import { createLibraryInterface } from './library-interface.js'
 import { startCreativeServer } from './creative-server.js'
 import { backup } from 'node:sqlite'
 import path from 'node:path'
@@ -39,7 +40,7 @@ import { createAuthoringRepository } from './authoring-repository.js'
 import { sentReferenceRules } from './reference-rules.js'
 import { generateComparison, generateComparisonCodex } from './reference-comparison.js'
 import { createReferenceNovelRepository, REFERENCE_GUIDE_LIMIT } from './reference-novels.js'
-import { readReferenceNovel, browseReferenceNovel } from './reference-import.js'
+import { readReferenceNovel, readReferenceText, readUploadedReference, browseReferenceNovel } from './reference-import.js'
 import { TEXT_PATCH_SCHEMA, assertProtectedText, inlineRevisionMessages } from './manuscript-patches.js'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
@@ -250,6 +251,7 @@ function zhuqueDetection() {
 }
 const creativeMutationQueue = new CreativeMutationQueue()
 const creativeHandlers = new Map()
+const desktopHandlers = new Map()
 const nativeIpcMain = ipcMain
 const codexSessionModelApprovalProjects = new Set()
 
@@ -2375,8 +2377,8 @@ async function importProjectFile() {
 
 function registerAppHandler(channel, handler) {
   creativeHandlers.set(channel, handler)
-  ipcMain.handle(channel, (event, payload) => {
-    const mutations = /:(start|start-inline|continue-inline|pause|resume|cancel|finish-inline|confirm-candidate|reject-candidate|retry-step|resolve|create|update|delete|reorder|document-save|style-save|entity-update|finalize-start|finalize-confirm|amendment-confirm|manual-confirm|restore|protect|save-sample|book-update|book-delete|guide-save|settings-save|trial-save)$/
+  const execute = (event, payload) => {
+    const mutations = /:(start|start-inline|continue-inline|pause|resume|cancel|finish-inline|confirm-candidate|reject-candidate|retry-step|resolve|create|update|delete|reorder|document-save|style-save|entity-update|finalize-start|finalize-confirm|amendment-confirm|manual-confirm|restore|protect|save-sample|import-document|import-text|book-update|book-delete|guide-save|settings-save|trial-save)$/
     if (!mutations.test(channel)) return handler(event, payload)
     lastForegroundWriteAt = Date.now()
     const value = payload && typeof payload === 'object' ? payload : {}
@@ -2398,7 +2400,9 @@ function registerAppHandler(channel, handler) {
       }
       return handler(event, payload)
     })
-  })
+  }
+  desktopHandlers.set(channel, execute)
+  ipcMain.handle(channel, execute)
 }
 
 async function initializeCreativeInterface() {
@@ -2429,7 +2433,11 @@ async function initializeCreativeInterface() {
   workDesignSync = new WorkDesignSync({ database:db, queue:creativeMutationQueue,
     snapshot:projectId => readCreativeSnapshot(db,projectId),
     onChange:payload => publishCodexEvent('creative:changed',payload) })
-  creativeServer = await startCreativeServer({ api:creativeInterface,directory,databasePath:getDatabaseInfo().path,buildId:CREATIVE_BUILD_ID })
+  const library = createLibraryInterface({ database: db,
+    invoke: (operation, input) => desktopHandlers.get(operation)(null, input),
+    changed: payload => publishCodexEvent('creative:changed', payload),
+  })
+  creativeServer = await startCreativeServer({ api:creativeInterface,library,directory,databasePath:getDatabaseInfo().path,buildId:CREATIVE_BUILD_ID })
 }
 
 const activeComparisons = new Map()
@@ -2665,6 +2673,30 @@ function registerIpc() {
     pendingProjectDelete = { projectId, promise }
     promise.finally(() => { pendingProjectDelete = null }).catch(() => {})
     return promise
+  })
+  ipcMain.handle('zhuque:result', (_event, input) => zhuqueDetection().getResult(input))
+  ipcMain.handle('references:import-document', async (event, input) => {
+    const book = await readUploadedReference(input.filename, input.base64)
+    const repo = createReferenceNovelRepository(openDatabase())
+    const imported = repo.importBooks(input.projectId, [book])
+    const analysis = await analyzeImportedReferences(event, input, repo, imported)
+    return { ...imported, ...analysis }
+  })
+  ipcMain.handle('project:backup-data', (_event, projectId) => exportProjectBackup(projectId))
+  ipcMain.handle('project:export-document', (_event, { projectId, format }) => {
+    const content = manuscriptExport(loadWorkspaceSnapshot(projectId), format)
+    return Buffer.isBuffer(content) ? { format, base64: content.toString('base64') } : { format, text: content }
+  })
+  ipcMain.handle('project:import-document', (_event, { format, title, text, base64 }) => {
+    if (!['txt', 'md', 'markdown', 'docx'].includes(format)) throw new Error('请选择 TXT、Markdown 或 DOCX')
+    const value = format === 'docx' ? base64 : text
+    if (typeof value !== 'string' || !value.trim()) throw new Error('缺少正文内容')
+    return importManuscriptData(parseManuscript(format === 'docx' ? Buffer.from(value, 'base64') : value, { format, fallbackTitle: title }))
+  })
+  ipcMain.handle('project:restore-data', (_event, backup) => restoreProjectBackupData(backup))
+  ipcMain.handle('references:import-text', async (_event, input) => {
+    const book = await readReferenceText(input.title, input.text)
+    return createReferenceNovelRepository(openDatabase()).importBooks(input.projectId, [book])
   })
   ipcMain.handle('project:export-file', (_event, payload) => exportProjectFile(payload))
   ipcMain.handle('project:import-file', () => importProjectFile())

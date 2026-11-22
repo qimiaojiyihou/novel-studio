@@ -1,3 +1,4 @@
+import { bookContentCatalog, resolveBookContent } from './book-content-operations.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { isReferenceDraftTarget } from './inline-creative.js'
 import { createCodexRepository } from './codex-repository.js'
@@ -160,7 +161,7 @@ export class CreativeInterface {
     }
     if (operation === 'project.update') {
       if (input.id && input.id !== projectId) fail('PROJECT_MISMATCH', '请求项目与客户端绑定不一致')
-      if (!['title','genre','idea','style','default_execution_mode'].some(key => input[key] !== undefined)) fail('INVALID_INPUT', '项目更新没有可写字段')
+      if (!['title','genre','idea','style','default_execution_mode','agentProvider','target_word_count'].some(key => input[key] !== undefined)) fail('INVALID_INPUT', '项目更新没有可写字段')
     }
     if (operation === 'chapter.update') {
       this.owned('chapters', input.id, projectId)
@@ -322,9 +323,13 @@ export class CreativeInterface {
       if (this.inflight.has(key)) return this.inflight.get(key)
       return this.replay(previous)
     }
+    // Upload bytes already have a fingerprint and are persisted by the reference library.
+    const auditInput = operation === 'references.import' ? { ...normalized, base64: undefined }
+      : (operation === 'book.edit' && ['references:import-document','references:import-text'].includes(input.action))
+        ? { ...normalized, data: { ...input.data, base64: undefined, text: undefined } } : normalized
     const id = `creative-request-${randomUUID()}`
     this.db.prepare(`INSERT INTO creative_requests(id,client_id,project_id,request_key,operation,fingerprint,payload_json,status,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,'processing',?,?)`).run(id, client.id, client.project_id, requestId, operation, fingerprint, JSON.stringify(normalized), stamp(), stamp())
+      VALUES(?,?,?,?,?,?,?,'processing',?,?)`).run(id, client.id, client.project_id, requestId, operation, fingerprint, JSON.stringify(auditInput), stamp(), stamp())
     const pending = this.queue.run(client.project_id, async () => {
       try {
         const payload = this.validate(client, operation, normalized)
@@ -351,6 +356,11 @@ export class CreativeInterface {
 
   async read(client, operation, input) {
     const projectId = client.project_id
+    if (operation === 'book.catalog') return { reads: [...READ_OPERATIONS], writes: [...WRITE_OPERATIONS], content: bookContentCatalog() }
+    if (operation === 'book.read') {
+      const { channel, payload } = resolveBookContent(this, input, 'read')
+      return this.invoke(channel, payload)
+    }
     if (operation === 'identity') return { ...this.publicBinding(client), buildId: this.buildId }
     if (operation === 'snapshot') return this.snapshot(projectId)
     if (operation === 'request.get') {
@@ -395,12 +405,25 @@ export class CreativeInterface {
       this.assertTargetAvailable(projectId,{chapterId:run.chapter_id,target:parse(step?.input_json).target}, { exceptRunId: run.id, skipFinalization: Boolean(parse(run.model_routes_json).finalizationId) })
     }
     const call = (channel, value) => this.invoke(channel, value)
+    if (operation === 'references.import' || operation === 'zhuque.detect') {
+      confirmed(input)
+      if (operation === 'references.import') return call('references:import-document', pick(input, ['projectId','filename','base64','analyzeWith','analysisPreset','modelProfileId']))
+      this.owned('chapters', input.chapterId, projectId)
+      return call('zhuque:detect', { projectId, chapterId: input.chapterId })
+    }
+    if (operation === 'book.edit') {
+      confirmed(input)
+      const { channel, payload, chapterId } = resolveBookContent(this, input, 'write')
+      this.assertTargetAvailable(projectId, { chapterId })
+      await this.assertFreshSource(projectId, input)
+      return call(channel, payload)
+    }
     if (directContentOperations.has(operation)) {
       confirmed(input)
       this.assertTargetAvailable(projectId, this.directTarget(operation, input))
       await this.assertFreshSource(projectId, input)
       if (operation === 'project.update') {
-        const result = await call('project:update', { id:projectId, ...pick(input, ['title','genre','idea','style','default_execution_mode']) })
+        const result = await call('project:update', { id:projectId, ...pick(input, ['title','genre','idea','style','default_execution_mode','agentProvider','target_word_count']) })
         if (input.title !== undefined) this.db.prepare('UPDATE creative_clients SET title=? WHERE project_id=?').run(result.title, projectId)
         return result
       }
@@ -515,5 +538,5 @@ export class CreativeInterface {
 
 const pick = (value, keys) => Object.fromEntries(keys.filter(key => value[key] !== undefined).map(key => [key, value[key]]))
 function confirmed(input) { if (input.confirm !== true || !String(input.reason || input.note || '').trim()) fail('CONFIRMATION_REQUIRED', '正式决定需要 confirm:true 和作者确认说明 reason 或 note') }
-export const READ_OPERATIONS = new Set(['identity','snapshot','request.get','chapter.get','zhuque.get','revisions.list','runs.list','run.get','run.events','approvals.list','finalization.get','finalization.correction-preview','finalization.manual-preview'])
-export const WRITE_OPERATIONS = new Set(['run.start','run.start-inline','run.continue','run.pause','run.cancel','run.resume','run.retry','run.finish','candidate.propose','candidate.resolve','approval.resolve','chapter.create','project.update','chapter.update','chapters.reorder','planning.document.save','planning.entity.create','planning.entity.update','planning.entities.reorder','planning.relationship.create','planning.relationship.update','planning.arc.create','planning.arc.update','planning.arc-beat.create','planning.arc-beat.update','knowledge.item.create','knowledge.item.update','knowledge.items.reorder','knowledge.check.resolve','context.update','prompt.style.save','authoring.sample.save','authoring.protection.save','finalization.start','finalization.act','finalization.correct','finalization.manual'])
+export const READ_OPERATIONS = new Set(['book.catalog','book.read','identity','snapshot','request.get','chapter.get','zhuque.get','revisions.list','runs.list','run.get','run.events','approvals.list','finalization.get','finalization.correction-preview','finalization.manual-preview'])
+export const WRITE_OPERATIONS = new Set(['references.import','zhuque.detect','book.edit','run.start','run.start-inline','run.continue','run.pause','run.cancel','run.resume','run.retry','run.finish','candidate.propose','candidate.resolve','approval.resolve','chapter.create','project.update','chapter.update','chapters.reorder','planning.document.save','planning.entity.create','planning.entity.update','planning.entities.reorder','planning.relationship.create','planning.relationship.update','planning.arc.create','planning.arc.update','planning.arc-beat.create','planning.arc-beat.update','knowledge.item.create','knowledge.item.update','knowledge.items.reorder','knowledge.check.resolve','context.update','prompt.style.save','authoring.sample.save','authoring.protection.save','finalization.start','finalization.act','finalization.correct','finalization.manual'])

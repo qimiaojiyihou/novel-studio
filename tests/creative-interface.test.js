@@ -428,3 +428,52 @@ test('external progress reads are pure and expiring an approval never touches th
   assert.equal(f.repository.getApproval(a.id).status,'expired')
   assert.equal(f.db.prepare('SELECT status FROM bridge_action_requests WHERE id=?').get(b.id).status,'pending')
 })
+
+test('book content actions scope exports, chapter IDs, edits, and recoverable receipts to this book', async t => {
+  const f = setup(t)
+  const catalog = await f.call(0, 'book.catalog')
+  assert.ok(catalog.content.some(action => action.action === 'project:backup-data'))
+  const sourceDigest = (await f.call(0, 'snapshot')).sourceDigest
+  const base = { action: 'revision:create', sourceDigest, confirm: true, reason: '保存当前稿' }
+  const remote = { ...base, data: { chapterId: f.b.chapters[0].id, content: '另一书' } }
+  await assert.rejects(f.call(0, 'book.edit', remote, 'foreign-version'), { code: 'PROJECT_MISMATCH' })
+  await assert.rejects(f.call(0, 'book.read', { action: 'projects:list' }), /当前书允许/)
+  await assert.rejects(f.call(0, 'book.read', { action: 'references:load', data: { projectId: f.b.project.id } }), /不接受字段/)
+  f.api.invoke = (channel, input) => {
+    assert.equal(channel, 'revision:create')
+    return f.workspace.createRevision(input)
+  }
+  const input = { ...base, data: { chapterId: f.a.chapters[0].id, content: '正式稿的一个版本' } }
+  await assert.rejects(f.call(0, 'book.edit', { ...input, sourceDigest: 'old' }, 'stale-version'), { code: 'SOURCE_STALE' })
+  const saved = await f.call(0, 'book.edit', input, 'save-version')
+  assert.equal(saved.id, (await f.call(0, 'book.edit', input, 'save-version')).id)
+  assert.equal(f.workspace.listRevisions(input.data.chapterId).filter(r => r.id === saved.id).length, 1)
+})
+
+test('external book operator sends a saved chapter to Zhuque once and reads persisted labels and staleness', async t => {
+  const f = setup(t)
+  let submissions = 0
+  const chapterId = f.a.chapters[0].id
+  f.workspace.updateChapter({ id: chapterId, manuscript: '送检的已保存正文。' })
+  const service = createZhuqueDetectionService(f.db, { getApiKey: () => 'fixture', fetchImpl: async (_url, params) => {
+    submissions++
+    assert.equal(JSON.parse(params.body).text, '送检的已保存正文。')
+    return { ok: true, json: async () => ({ status: 'success', ratio_confidence: .27, segment_labels: [{ text: '已保存正文', label: 2, conf: .61 }] }) }
+  } })
+  f.api.invoke = (channel, input) => {
+    assert.equal(channel, 'zhuque:detect')
+    return service.detect(input)
+  }
+  const input = { chapterId, confirm: true, reason: '作者要求检测此章' }
+  assert.equal(await f.call(0, 'zhuque.get', { chapterId }), null)
+  await assert.rejects(f.call(1, 'zhuque.detect', input, 'wrong-book'), { code: 'PROJECT_MISMATCH' })
+  await f.call(0, 'zhuque.detect', input, 'detect-once')
+  await f.call(0, 'zhuque.detect', input, 'detect-once')
+  const report = await f.call(0, 'zhuque.get', { chapterId })
+  assert.equal(report.ratioConfidence, .27)
+  assert.equal(report.segments[0].label, 2)
+  assert.equal(report.stale, false)
+  f.workspace.updateChapter({ id: chapterId, manuscript: '修改后的正文。' })
+  assert.equal((await f.call(0, 'zhuque.get', { chapterId })).stale, true)
+  assert.equal(submissions, 1)
+})

@@ -92,7 +92,7 @@ snapshot 的规划条目可能含 `content_json`、`data_json`；解析后阅读
 
 先读 `run.get` 核对冻结模型和实际后端，等待审批或输出；一轮发起后以返回的 runId 跟进，不连续点生成。ACP/exec 由应用控制，不以应用模型替代用户指定 Codex。已有运行模型被冻结；改变 Codex 聊天任务模型不会自动改变应用调用的模型。
 
-参考朱雀检测改稿时，先读 `zhuque.get`，确认结果存在且 `stale:false`。随后把 `intent` 设为 `repair`，在同一个章节正文目标的 `target` 中加入 `"zhuqueDigest":"刚读取的 manuscriptDigest"`。应用会核对正文和检测来源，并把分段标注作为编辑线索加入提示；如果正文已变化，先在应用里重新检测。模型返回的仍是完整正文候选，不直接写入。检测分数不是来源证明，不为压低分数而机械改写。
+参考朱雀检测改稿时，先读 `zhuque.get`，确认结果存在且 `stale:false`。随后把 `intent` 设为 `repair`，在同一个章节正文目标的 `target` 中加入 `"zhuqueDigest":"刚读取的 manuscriptDigest"`。应用会核对正文和检测来源，并把分段标注作为编辑线索加入提示；如果正文已变化，按作者送检授权调用 `zhuque.detect` 重新检测。模型返回的仍是完整正文候选，不直接写入。检测分数不是来源证明，不为压低分数而机械改写。
 
 ## 4. 规划与整卡
 
@@ -199,3 +199,24 @@ snapshot 的规划条目可能含 `content_json`、`data_json`；解析后阅读
 ### 运行进度
 
 同一目标只跟进一个活跃运行。读事件使用游标和有界轮询；状态不变时适度退避，不忙循环、不启动第二个生成。输出阶段性进度：正在生成 / 等待批准 / 待接受候选 / 等待证据修正 / 已定稿。工具报错应保留 code、details 中的 runId 或定稿 ID；不要暴露凭据。
+
+## 当前书的内容操作
+
+先调用 `book.catalog` 获取当前版本的操作清单。每个 content 项目列出 action、读写类型和 data 可用字段。所有对象均取自当前书；目录中的 `project:backup-data` 可完整导出本书的可迁移资料，`project:export-document` 可导出 TXT、Markdown 或 DOCX（base64）。大结果可以重定向至文件。
+
+- 用 `book.read` 读取，例如输入 `{"action":"references:load"}`。获取某本参考书分页目录时用 `{"action":"references:browse","data":{"bookId":"实际参考书ID","page":0}}`。
+- 用 `book.edit` 修改，例如 `{"action":"revision:restore","data":{"chapterId":"实际章节ID","revisionId":"实际版本ID"},"sourceDigest":"刚读取的snapshot摘要","confirm":true,"reason":"作者选择恢复此版本"}`。继续使用稳定 request-id。
+- 导入参考文本可用 `references:import-text`，data 包含 title 和 text，应用按正常算法建立索引并选段。随后可单独执行 `references:analyze-imported`，例如 data 为 `{"analyzeWith":"codex"}`。规范的 revision、参考资料的 sourceDigest 等业务参数放入 data，外层 sourceDigest 始终来自本书 snapshot。
+- 全库管理工具使用独立的本机入口。普通书籍助手只使用本书绑定。
+
+### 文件导入与朱雀检测
+
+在书籍目录下使用以下命令。导入 input.json 可只写 `{"confirm":true,"reason":"作者指定本书的参考小说"}`；需要导入后启动分析时加 `"analyzeWith":"codex"`。文件由客户端读取，原始字节送入应用现有的 TXT、Markdown、DOCX 解析和选段流程。每个文件上限 10 MiB。
+
+```sh
+node .agents/skills/novel-studio-operator/scripts/operate.mjs references.import --file "/路径/参考小说.docx" --input input.json --request-id import-ref-001
+node .agents/skills/novel-studio-operator/scripts/operate.mjs zhuque.detect --input detect.json --request-id detect-chapter-001
+node .agents/skills/novel-studio-operator/scripts/operate.mjs zhuque.get --input chapter.json
+```
+
+detect.json 包含 chapterId、confirm:true 和 reason；chapter.json 只需 chapterId。送检使用应用中已配置的朱雀密钥，会把该章节已保存的正文发送给朱雀。相同 request-id 的成功重试复用回执。读取结果不会发起新的检测。
