@@ -394,6 +394,7 @@
     <div v-if="toast" class="toast" role="status">{{ toast }}</div>
     <ModelSettings
       :visible="settingsOpen"
+      :global-agent="runtime.agentProvider"
       :project="project"
       :writing-profile="chapterPromptProfile"
       @writing-profile="setChapterPromptProfile"
@@ -643,6 +644,7 @@ import QualityCenter from './components/QualityCenter.vue'
 import { composeGenerationCandidate } from './utils/generation-intents.js'
 import { isReferenceDraftTarget } from '../electron/inline-creative.js'
 import { creativeRoutePresentation, draftDigest, projectExecutionMode } from './utils/inline-creative.js'
+import { projectAgentProvider } from '../electron/project-agent.js'
 import { creativeAgentLabel } from './utils/agent-provider.js'
 import { formatManuscript, MANUSCRIPT_FORMAT_OPTIONS } from './utils/manuscript-formatting.js'
 import ScenePlanEditor from './components/ScenePlanEditor.vue'
@@ -862,9 +864,10 @@ const candidate = reactive({ visible: false, original: '', content: '', title: '
 const streamPreview = reactive({ visible: false, task: '', status: '', content: '', gateway: 'embedded' })
 const runtime = reactive({ goServiceStatus: 'embedded-fallback', mode: 'embedded' })
 provide('open-creative-settings', openSettings)
-provide('creative-agent-provider', computed(() => runtime.agentProvider || 'codex'))
-const agentLabel = computed(() => creativeAgentLabel(runtime.agentProvider))
 const project = reactive({ title: '', genre: '', idea: '', style: '', work_format: 'novel', target_word_count: 8000, default_execution_mode: 'codex' })
+const bookAgent = computed(() => projectAgentProvider(project, runtime.agentProvider))
+provide('creative-agent-provider', bookAgent)
+const agentLabel = computed(() => creativeAgentLabel(bookAgent.value))
 watch(() => project.id, id => {
   chapterPromptProfile.value = localStorage.getItem('chapter-writing-profile:' + id) === 'regular' ? '' : REFERENCE_WRITING_PROFILE
 })
@@ -973,7 +976,7 @@ function modelDetail(task) {
 function executionRoute(task) {
   return creativeRoutePresentation({
     project,
-    agentProvider: runtime.agentProvider || 'codex',
+    agentProvider: bookAgent.value,
     taskModelName: modelName(task),
     taskModelDetail: modelDetail(task),
   })
@@ -2464,7 +2467,7 @@ async function handleCloseRequest() {
 
 async function changeProjectMode(mode) {
   try {
-    const updated = await appService.updateProject({ id: project.id, default_execution_mode: mode })
+    const updated = await appService.updateProject({ id: project.id, default_execution_mode: mode === 'app_model' ? 'app_model' : 'codex', agentProvider: mode === 'app_model' ? '' : mode })
     if (project.id === updated.id) Object.assign(project, updated)
     projects.value = await appService.listProjects()
   } catch (error) { showToast(error.message) }

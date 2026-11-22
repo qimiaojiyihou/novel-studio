@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
+import { projectAgentProvider } from '../electron/project-agent.js'
+import { agentRunSettings, agentProviderBackend } from '../electron/agent-gateway-router.js'
 import { runMigrations } from '../electron/database-migrations.js'
 import { repairMissingCreativePackBindings } from '../electron/creative-pack.js'
 import { createWorkspaceRepository } from '../electron/workspace-repository.js'
@@ -34,6 +36,26 @@ test('projects are independently created, listed and persisted as active', () =>
 
   const reopened = createWorkspaceRepository(database)
   assert.equal(reopened.loadWorkspace().project.id, second.project.id)
+  database.close()
+})
+
+test('book Agent choice survives reopening and routes independently of other books', () => {
+  const { database, repository } = testRepository()
+  const first = repository.createProject({ title: '甲' }).project
+  const second = repository.createProject({ title: '乙' }).project
+  const patch = { id: first.id, default_execution_mode: 'codex' }
+  repository.updateProject({ ...patch, agentProvider: 'antigravity' })
+  const reopened = createWorkspaceRepository(database).loadWorkspace(first.id).project
+  const defaults = { agentProvider: 'codex', model: 'codex-model', antigravityModel: 'agy-model' }
+  const route = agentRunSettings(defaults, {}, projectAgentProvider(reopened, defaults.agentProvider))
+  assert.equal(agentProviderBackend(route.agentProvider), 'antigravity_acp')
+  assert.equal(route.codexModel, 'agy-model')
+  assert.equal(projectAgentProvider(second, 'codex'), 'codex')
+  const explicit = repository.updateProject({ ...patch, agentProvider: 'codex' })
+  assert.equal(projectAgentProvider(explicit, 'antigravity'), 'codex')
+  const inherited = repository.updateProject({ ...patch, agentProvider: '' })
+  assert.equal(projectAgentProvider(inherited, 'antigravity'), 'antigravity')
+  assert.deepEqual(JSON.parse(inherited.creative_preferences_json), JSON.parse(first.creative_preferences_json))
   database.close()
 })
 

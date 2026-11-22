@@ -187,6 +187,7 @@ import { QoderAgentGateway, inspectQoderRuntime } from './qoder-agent-gateway.js
 import { AntigravityAgentGateway, inspectAntigravityRuntime } from './antigravity-agent-gateway.js'
 import { GrokAgentGateway, inspectGrokRuntime } from './grok-agent-gateway.js'
 import { ClaudeAgentGateway, inspectClaudeRuntime } from './claude-agent-gateway.js'
+import { projectAgentProvider } from './project-agent.js'
 import { AgentGatewayRouter, agentProviderLabel, agentProviderModel, agentProviderReasoningEffort, agentProviderBackend, normalizeAgentProvider, agentRunSettings } from './agent-gateway-router.js'
 import { createCodexBookWorkspace, createCodexProjectMirror, findCodexBookWorkspace, removeCodexBookWorkspace } from './codex-project-mirror.js'
 import { codexTaskDisplayTitle } from './codex-task-label.js'
@@ -2563,6 +2564,11 @@ async function analyzeImportedReferences(event, payload, repo, result) {
   }
 }
 
+function bookAgentProvider(projectId, globalProvider) {
+  const project = openDatabase().prepare('SELECT creative_preferences_json FROM projects WHERE id=?').get(projectId)
+  return projectAgentProvider(project, globalProvider)
+}
+
 function registerIpc() {
   // Preserve the existing handlers as the only implementation of creative actions.
   const ipcMain = { handle:registerAppHandler, on:nativeIpcMain.on.bind(nativeIpcMain) }
@@ -2581,7 +2587,7 @@ function registerIpc() {
     db.exec('BEGIN IMMEDIATE')
     try {
       repo.bindProject(payload.projectId, OFFICIAL_PACK_ID, '1.3.0')
-      db.prepare('UPDATE projects SET creative_preferences_json=? WHERE id=?').run(JSON.stringify({ mode: 'compact', boundaryMode: 'semantic' }), payload.projectId)
+      db.prepare("UPDATE projects SET creative_preferences_json=json_set(creative_preferences_json,'$.mode','compact','$.boundaryMode','semantic') WHERE id=?").run(payload.projectId)
       db.exec('COMMIT')
     } catch (error) { db.exec('ROLLBACK'); throw error }
     return { version: '1.3.0' }
@@ -2883,7 +2889,7 @@ function registerIpc() {
   })
   ipcMain.handle('agent:start', (event, payload) => {
     const codexDefaults = loadCodexSettings()
-    const agentProvider = payload.workflowId === COLLABORATIVE_WORKFLOW_ID ? 'codex' : normalizeAgentProvider(payload.agentProvider ?? codexDefaults.agentProvider)
+    const agentProvider = payload.workflowId === COLLABORATIVE_WORKFLOW_ID ? 'codex' : normalizeAgentProvider(payload.agentProvider ?? bookAgentProvider(payload.projectId, codexDefaults.agentProvider))
     return agentRuntime.start({
       ...payload,
       modelRoutes: {
@@ -2910,7 +2916,7 @@ function registerIpc() {
       })
     }
     const codexDefaults = loadCodexSettings()
-    const agentProvider = normalizeAgentProvider(payload.agentProvider ?? codexDefaults.agentProvider)
+    const agentProvider = normalizeAgentProvider(payload.agentProvider ?? bookAgentProvider(payload.projectId, codexDefaults.agentProvider))
     return agentRuntime.startInline({
       ...payload,
       modelRoutes: {
@@ -2933,7 +2939,7 @@ function registerIpc() {
     const profile = settings.profiles.find(item => item.id === profileId && item.enabled)
     if (executionMode === 'app_model' && !profile) throw new Error('请先在模型设置中选择质量评审模型，或选择 Codex 独立审稿')
     const codex = loadCodexSettings()
-    const selectedAgentProvider = normalizeAgentProvider(requested.agentProvider ?? codex.agentProvider)
+    const selectedAgentProvider = normalizeAgentProvider(requested.agentProvider ?? bookAgentProvider(payload.projectId, codex.agentProvider))
     const selectedAgentLabel = agentProviderLabel(selectedAgentProvider)
     const selectedAgentModel = agentProviderModel(codex, selectedAgentProvider)
     const reviewer = executionMode === 'codex'
