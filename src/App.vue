@@ -1365,7 +1365,7 @@ async function openBookInAntigravity(item = project) {
   projectActionId.value = ''; projectMenuOpen.value = false
   try {
     const result = await appService.openAntigravityProject(item.id)
-    showToast(result.openedInIde ? `已绑定《${item.title}》并在 Antigravity IDE 中打开` : `已绑定《${item.title}》并打开书籍目录，可在 Antigravity 中打开此目录`)
+    showToast(result.openedInDesktop ? `已绑定《${item.title}》并打开 Antigravity。请选择本书项目；首次使用时将此文件夹添加到项目：${result.root}` : `已绑定《${item.title}》并打开书籍目录，可在 Antigravity 中打开此目录`)
   }
   catch (error) { showToast(`打开 Antigravity 书籍目录失败：${error.message}`) }
 }
