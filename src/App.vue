@@ -65,7 +65,7 @@
               <button @click="openBookInCodex(item)">准备并打开 Codex 专属任务</button>
               <button @click="openBookInClaude(item)">打开 Claude Code 书籍目录</button>
               <button @click="openBookInGrok(item)">打开 Grok Build 书籍目录</button>
-              <button @click="openBookInAntigravity(item)">准备并打开 Antigravity 书籍项目</button>
+              <button @click="openBookInAntigravity(item)">在 Antigravity 中打开本书项目</button>
               <button @click="exportBookFile(item)">{{ projectIsShortStory(item) ? '导出 Word 短故事' : '导出 Word 书籍' }}</button>
               <button @click="openProjectTransfer(item)">导入与导出</button>
               <button @click="askArchiveProject(item)">归档项目</button>
@@ -1368,7 +1368,9 @@ async function openBookInAntigravity(item = project) {
   projectActionId.value = ''; projectMenuOpen.value = false
   try {
     const result = await appService.openAntigravityProject(item.id)
-    showToast(result.openedInDesktop ? `已绑定《${item.title}》并打开 Antigravity。请选择本书项目；首次使用时将此文件夹添加到项目：${result.root}` : `已绑定《${item.title}》并打开书籍目录，可在 Antigravity 中打开此目录`)
+    const status = result.desktopProject.created ? '已创建' : '已关联已有'
+    const next = result.openedInDesktop ? '已启动独立客户端，可在项目列表中进入本书。' : '已打开书籍目录。安装独立客户端后可从项目列表进入本书。'
+    showToast(`${status} Antigravity 项目「${result.desktopProject.name}」。${next}`)
   }
   catch (error) { showToast(`打开 Antigravity 书籍目录失败：${error.message}`) }
 }
