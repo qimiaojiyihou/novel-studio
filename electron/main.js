@@ -2839,15 +2839,18 @@ function registerIpc() {
   })
   ipcMain.handle('antigravity:open-project', async (_event, projectId) => {
     const workspace = await prepareBookOperator(String(projectId || ''), 'antigravity')
-    const ide = process.platform === 'darwin' && ['/Applications', path.join(os.homedir(), 'Applications')]
-      .map(dir => path.join(dir, 'Antigravity IDE.app')).find(dir => fs.existsSync(dir))
-    if (ide) {
-      await promisify(execFile)('/usr/bin/open', ['-a', ide, workspace.root])
-      return { ...workspace, openedInIde: true }
+    if (process.platform === 'darwin') {
+      try {
+        // Resolve the standalone client by bundle ID, including user installs and mounted apps.
+        await promisify(execFile)('/usr/bin/open', ['-b', 'com.google.antigravity'])
+        return { ...workspace, openedInDesktop: true }
+      } catch (error) {
+        if (!/kLSApplicationNotFoundErr|-10814|Unable to find application/i.test(error.stderr || error.message)) throw error
+      }
     }
     const error = await shell.openPath(workspace.root)
     if (error) throw new Error(error)
-    return { ...workspace, openedInIde: false }
+    return { ...workspace, openedInDesktop: false }
   })
   ipcMain.handle('claude:open-project', async (_event, projectId) => {
     const project = listProjects().find(item => item.id === String(projectId || ''))
