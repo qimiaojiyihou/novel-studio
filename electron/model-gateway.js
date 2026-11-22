@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { isTaskAgent } from './task-agent-profiles.js'
 import {
   GenerationCancelledError,
   prepareModelTask,
@@ -112,7 +114,7 @@ async function startGoTask(prepared, providerTaskId, outwardTaskId, runtime, con
   return shapeModelResult(prepared, terminal.content || '', 'go-service')
 }
 
-export function createModelGateway({ getGoRuntime, onGoUnavailable = () => {} }) {
+export function createModelGateway({ getGoRuntime, createTaskAgent, onGoUnavailable = () => {} }) {
   const activeTasks = new Map()
 
   function shouldRetry(error, receivedDelta) {
@@ -142,6 +144,40 @@ export function createModelGateway({ getGoRuntime, onGoUnavailable = () => {} })
   return {
     async generate(input, { taskId, onEvent = () => {}, onPrepared = () => {} }) {
       const prepared = prepareModelTask(input)
+      if (activeTasks.has(taskId)) throw new Error('该生成任务正在运行')
+      if (isTaskAgent(input.modelProfile?.provider)) {
+        const { provider, model, settings = {} } = input.modelProfile
+        const controller = new AbortController()
+        const gateway = createTaskAgent(provider)
+        activeTasks.set(taskId, { mode: provider, cancel: () => controller.abort() })
+        const emit = event => onEvent({ taskId, gateway: provider, createdAt: now(), ...event })
+        try {
+          emit({ type: 'started' })
+          const parameters = { model, reasoningEffort: settings.reasoningEffort || '', fastMode: Boolean(settings.fastMode) }
+          onPrepared({ ...prepared, parameters })
+          const result = await gateway.prompt({
+            agentRunId: randomUUID(), agentStepId: prepared.task, messages: prepared.messages, signal: controller.signal,
+            settings: { ...parameters, isolatedScene: true, authMethod: provider === 'antigravity' ? 'cached_token' : settings.authMethod === 'environment' ? 'api-key' : 'chat-gpt' },
+            onEvent: event => {
+              if (event.type === 'text_delta') emit({ type: 'delta', delta: event.text })
+            },
+          })
+          if (controller.signal.aborted) throw new GenerationCancelledError()
+          prepared.modelProfile.model = result.modelSnapshot?.model || model
+          const shaped = shapeModelResult(prepared, result.content, result.backend)
+          emit({ type: 'completed', content: result.content })
+          return { ...shaped, backend: result.backend, modelSnapshot: result.modelSnapshot }
+        } catch (error) {
+          if (controller.signal.aborted || error.name === 'CodexCancelledError' || error instanceof GenerationCancelledError) {
+            emit({ type: 'cancelled' })
+            throw new GenerationCancelledError()
+          }
+          emit({ type: 'failed', error: error.message })
+          throw error
+        } finally {
+          try { await gateway.shutdown() } finally { activeTasks.delete(taskId) }
+        }
+      }
       onPrepared(prepared)
       const runtime = getGoRuntime()
       const maxAttempts = prepared.execution === 'remote' ? 3 : 1

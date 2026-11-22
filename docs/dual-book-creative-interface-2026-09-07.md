@@ -19,12 +19,12 @@ ID 是绑定依据，精确书名是首次绑定时的第二道核验。前台�
 
 ## 换电脑、生成本机绑定与专属任务
 
-书库备份可带到另一台电脑，客户端令牌、`server.json`、`.novel-studio-operator.json` 和 Codex task/thread ID 不随书库迁移。目标电脑安装本构建或更新版并导入书库后，保持 Novel Studio 运行，在作品菜单点击“准备并打开 Codex 专属任务”。应用会按 `.novel-studio-project.json` 中的精确项目 ID：
+书库备份可带到另一台电脑，客户端令牌、`server.json`、`.novel-studio-operator.json` 和 Codex task/thread ID 不随书库迁移。目标电脑安装本构建或更新版并导入书库后，保持 Novel Studio 运行，在作品菜单点击“准备并打开 Codex 专属任务”或“准备并打开 Antigravity 书籍项目”。应用会按 `.novel-studio-project.json` 中的精确项目 ID：
 
 1. 在目标电脑生成仅绑定本书的本机客户端，不复用来源电脑 token。
 2. 安装或刷新 `.agents/skills/novel-studio-operator/` 与 `.novel-studio-operator.json`；旧机器绝对路径只在项目 ID 相同的显式本机重绑流程中替换。
 3. 生成 `NOVEL-STUDIO-TASK.md`，写入固定项目 ID、首次只读核验和全部受控写入要求。
-4. 在 Codex 中打开本书项目。随后在该项目新建一个用户可继续交互的任务，把 `NOVEL-STUDIO-TASK.md` 作为首次消息；每本书各建一个，不从其他书 fork。
+4. 在所选应用中打开本书工作区。新建对话后，请它读取 `NOVEL-STUDIO-TASK.md` 并报告本书状态。在未检测到 Antigravity IDE 的电脑上，按钮会打开已经绑定的文件夹。
 
 界面入口需要修复时，可在目标电脑应用运行期间从安装资源目录执行：
 

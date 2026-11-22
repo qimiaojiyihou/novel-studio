@@ -16,9 +16,9 @@
           <div v-for="stage in COLLABORATIVE_STAGES" :key="stage.id" class="collaborative-stage">
             <label><span>{{ stage.label }}执行方式</span>
               <select v-model="stageModels[stage.id]" :aria-label="`${stage.label}模型`" @change="resetStageAgent(stage.id)">
-                <option value="">请选择模型</option><option value="codex">Codex · GPT</option><option value="grok-build">Grok Build · 本机登录态</option>
-                <option v-for="profile in enabledProfiles" :key="profile.id" :value="profile.id">{{ profile.name }} · {{ profile.model || '未填写模型' }}{{ profile.provider !== 'local' && !profile.apiKeyConfigured ? ' · 未配置密钥' : '' }}</option>
-                <option v-if="stageModels[stage.id] && !['codex','grok-build'].includes(stageModels[stage.id]) && !enabledProfiles.some(p => p.id === stageModels[stage.id])" :value="stageModels[stage.id]" disabled>此前模型已停用或删除，请重新选择</option>
+                <option value="">请选择模型</option><option value="codex">Codex · GPT</option><option value="antigravity">Antigravity · 本机登录态</option><option value="grok-build">Grok Build · 本机登录态</option>
+                <option v-for="profile in stageApiProfiles" :key="profile.id" :value="profile.id">{{ profile.name }} · {{ profile.model || '未填写模型' }}{{ profile.provider !== 'local' && !profile.apiKeyConfigured ? ' · 未配置密钥' : '' }}</option>
+                <option v-if="stageModels[stage.id] && !collaborativeAgentProvider(stageModels[stage.id]) && !enabledProfiles.some(p => p.id === stageModels[stage.id])" :value="stageModels[stage.id]" disabled>此前模型已停用或删除，请重新选择</option>
               </select>
             </label>
             <div v-if="isStageAgent(stage.id)" class="collaborative-stage-options">
@@ -115,6 +115,7 @@
 
 <script setup>
 import { projectExecutionMode } from '../utils/inline-creative.js'
+import { isTaskAgent } from '../../electron/task-agent-profiles.js'
 import { showModelOverrides } from '../composables/model-controls.js'
 import CreativeCandidateEditor from './CreativeCandidateEditor.vue'
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -123,7 +124,7 @@ import { useCreativeAgent } from '../composables/useCreativeAgent.js'
 import { creativeAgentLabel, creativeBackendLabel } from '../utils/agent-provider.js'
 import { grokChoices } from '../../electron/grok-config.js'
 import { isShortStory } from '../../electron/work-format.js'
-import { COLLABORATIVE_STAGES, COLLABORATIVE_WORKFLOW_ID, reviewedIssues } from '../../electron/collaborative-writing.js'
+import { collaborativeAgentProvider, COLLABORATIVE_STAGES, COLLABORATIVE_WORKFLOW_ID, reviewedIssues } from '../../electron/collaborative-writing.js'
 const InlineManuscriptDiff = defineAsyncComponent(() => import('./InlineManuscriptDiff.vue'))
 const { agentLabel } = useCreativeAgent()
 
@@ -166,7 +167,7 @@ async function loadPreferences() {
     launch.executionMode = creativePreferences.value.executionMode
     launch.reviewerProfileId = launch.executionMode === 'codex' ? 'codex' : ''
     launch.workflowId = creativePreferences.value.workflows.some(item => item.id === 'chapter-compact') ? 'chapter-compact' : 'chapter-creation'
-    Object.assign(stageModels, Object.fromEntries(COLLABORATIVE_STAGES.map(stage => [stage.id, 'codex'])), preferences.preferences?.collaborativeModels || {})
+    Object.assign(stageModels, Object.fromEntries(COLLABORATIVE_STAGES.map(stage => [stage.id, status.settings?.agentProvider === 'antigravity' ? 'antigravity' : 'codex'])), preferences.preferences?.collaborativeModels || {})
     for (const stage of COLLABORATIVE_STAGES) Object.assign(stageAgentSettings[stage.id], stageDefaults(stage.id), preferences.preferences?.collaborativeAgentSettings?.[stage.id] || {})
   } catch (error) { message.text = error.message; message.state = 'error' }
 }
@@ -175,6 +176,7 @@ async function upgradePack() {
 }
 let unsubscribe = null
 
+const stageApiProfiles = computed(() => enabledProfiles.value.filter(profile => !isTaskAgent(profile.provider)))
 const enabledProfiles = computed(() => props.modelSettings.profiles?.filter((profile) => profile.enabled) || [])
 const pendingCandidate = computed(() => {
   const run = activeRun.value
@@ -264,13 +266,13 @@ async function resolveCandidate(accept) {
 }
 
 async function pauseRun() { activeRun.value = await appService.pauseAgentRun(activeRun.value.id) }
-function isStageAgent(stage) { return ['codex','grok-build'].includes(stageModels[stage]) }
+function isStageAgent(stage) { return Boolean(collaborativeAgentProvider(stageModels[stage])) }
 function stageDefaults(stage) {
-  const settings = agentStatus.value.settings || {}, grok = stageModels[stage] === 'grok-build'
-  return { model: grok ? settings.grokModel || '' : settings.model || '', reasoningEffort: grok ? settings.grokReasoningEffort || '' : settings.reasoningEffort || '' }
+  const settings = agentStatus.value.settings || {}, provider = collaborativeAgentProvider(stageModels[stage])
+  return { model: provider && provider !== 'codex' ? settings[provider + 'Model'] || '' : settings.model || '', reasoningEffort: provider && provider !== 'codex' ? settings[provider + 'ReasoningEffort'] || '' : settings.reasoningEffort || '' }
 }
 function stageChoices(stage, id) {
-  const options = stageCatalogs[stage]?.options || (stageModels[stage] === 'grok-build' ? agentStatus.value.grokRuntime : agentStatus.value.runtime)?.configOptions || []
+  const options = stageCatalogs[stage]?.options || (stageModels[stage] === 'codex' ? agentStatus.value.runtime : agentStatus.value[collaborativeAgentProvider(stageModels[stage]) + 'Runtime'])?.configOptions || []
   if (id === 'reasoning_effort' && stageAgentSettings[stage].model && options.find(o => o.id === 'model')?.currentValue !== stageAgentSettings[stage].model) return []
   return grokChoices(options, id)
 }
@@ -286,8 +288,8 @@ async function refreshStageModels(stage) {
   const entry = reactive({ loading: true, options: [], error: '' })
   stageCatalogs[stage] = entry
   try {
-    const result = await appService.getCodexModels({ agentProvider: provider === 'grok-build' ? 'grok' : 'codex', model, automatic: true,
-      grokCliPath: agentStatus.value.settings?.grokCliPath || '' })
+    const result = await appService.getCodexModels({ agentProvider: collaborativeAgentProvider(provider), model, automatic: true,
+      [collaborativeAgentProvider(provider) + 'CliPath']: agentStatus.value.settings?.[collaborativeAgentProvider(provider) + 'CliPath'] || '' })
     if (projectId !== props.projectId || sequence !== stageDirectorySequence || stageCatalogs[stage] !== entry || provider !== stageModels[stage] || model !== stageAgentSettings[stage].model) return
     entry.options = result.status?.configOptions || []
     entry.error = result.skipped ? result.message : result.status?.configurationWarning || ''
@@ -304,9 +306,9 @@ async function continueReview(skipRepair) {
 }
 function lockedStageLabel(stage) {
   const routes = activeRun.value?.modelRoutes || {}
-  if (['codex', 'grok-build'].includes(routes.stageModels?.[stage])) {
+  if (collaborativeAgentProvider(routes.stageModels?.[stage])) {
     const settings = routes.stageAgentSettings?.[stage] || {}
-    return `${routes.stageModels[stage] === 'codex' ? 'Codex' : 'Grok Build'} · ${settings.model || 'CLI 默认'} · ${settings.reasoningEffort || '模型默认强度'}`
+    return `${creativeAgentLabel(collaborativeAgentProvider(routes.stageModels[stage]))} · ${settings.model || 'CLI 默认'} · ${settings.reasoningEffort || '模型默认强度'}`
   }
   const profile = routes.stageProfiles?.[stage]
   return profile ? `${profile.name} · ${profile.model}` : '未选择'

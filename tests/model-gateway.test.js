@@ -91,3 +91,52 @@ test('model gateway does not retry after a streamed delta has been emitted', asy
     globalThis.fetch = originalFetch
   }
 })
+
+for (const provider of ['codex', 'antigravity']) {
+  test(provider + ' task profile runs without an API key, streams, and validates the normal task result', async () => {
+    const deltas = []
+    let closed = false
+    const messages = [{ role: 'user', content: '审计故事中的时间线。' }]
+    const gateway = createModelGateway({
+      getGoRuntime: () => assert.fail('task agents use their own transport'),
+      createTaskAgent: selected => ({
+        async prompt(input) {
+          assert.equal(selected, provider)
+          assert.equal(input.settings.isolatedScene, true)
+          assert.equal(input.settings.reasoningEffort, 'high')
+          assert.deepEqual(input.messages, messages)
+          input.onEvent({ type: 'text_delta', text: '核对' })
+          return { content: '{"issues":[]}', backend: provider + '_acp', modelSnapshot: { model: 'verified-model' } }
+        },
+        async shutdown() { closed = true },
+      }),
+    })
+    const result = await gateway.generate({
+      task: 'continuity_audit', modelProfile: { id: 'agent:' + provider, provider, settings: { reasoningEffort: 'high' } },
+      compiledPrompt: { messages, snapshot: {} },
+    }, { taskId: 'audit', onEvent: event => deltas.push(event.type) })
+    assert.deepEqual(result.audit, { issues: [] })
+    assert.deepEqual(deltas, ['started', 'delta', 'completed'])
+    assert.equal(result.backend, provider + '_acp')
+    assert.equal(result.model.model, 'verified-model')
+    assert.equal(result.execution, 'remote')
+    assert.ok(closed)
+  })
+}
+
+test('cancelling an agent-profile request releases its gateway and does not retry with another model', async () => {
+  let closed = 0
+  const gateway = createModelGateway({
+    getGoRuntime: () => assert.fail('no provider fallback'),
+    createTaskAgent: () => ({
+      prompt: ({signal}) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true })),
+      shutdown: async () => { closed++ },
+    }),
+  })
+  const pending = gateway.generate({ task: 'chapter', modelProfile: { provider: 'antigravity' },
+    compiledPrompt: { messages: [], snapshot: {} } }, { taskId: 'cancel-agent' })
+  await gateway.cancel('cancel-agent')
+  await assert.rejects(pending, { name: 'GenerationCancelledError' })
+  assert.equal(closed, 1)
+  assert.equal(gateway.hasActiveTasks(), false)
+})

@@ -163,21 +163,21 @@ test('Grok uses authenticated compatible streaming and structured JSON with no m
   assert.equal(structured.parameters.response_format.type, 'json_object')
 })
 
-test('mixed API/Grok ACP workflow pins independent stage models/effort and still requires final author confirmation', async t => {
+for (const [profileId, provider] of [['grok-build', 'grok'], ['antigravity', 'antigravity']]) test(`mixed API/${provider} workflow pins independent stage models/effort and requires final author confirmation`, async t => {
   const f = fixture(t), acpCalls = []
-  f.stageModels.writing = 'grok-build'; f.stageModels.repair = 'grok-build'
+  f.stageModels.writing = profileId; f.stageModels.repair = profileId
   f.runtime.prepareCodexPrompt = async ({ run, extra }) => {
     acpCalls.push({ provider: run.modelRoutes.agentProvider, model: run.modelRoutes.codexModel, effort: run.modelRoutes.codexReasoningEffort, extra })
     return { messages: [], agentProvider: run.modelRoutes.agentProvider, model: run.modelRoutes.codexModel, reasoningEffort: run.modelRoutes.codexReasoningEffort }
   }
-  f.runtime.codexGateway = { prompt: async ({ settings }) => ({ backend: 'grok_acp', structuredOutput: { manuscript: settings.collaborativeStage === 'repair' ? '他收起回执。他走出车站。' : '他交出票。他又拿起票。他走出车站。' } }) }
+  f.runtime.codexGateway = { prompt: async ({ settings }) => ({ backend: provider + '_acp', structuredOutput: { manuscript: settings.collaborativeStage === 'repair' ? '他收起回执。他走出车站。' : '他交出票。他又拿起票。他走出车站。' } }) }
   const stageAgentSettings = { writing: { model: 'grok-write', reasoningEffort: 'high' }, repair: { model: 'grok-repair', reasoningEffort: 'low' } }
   let run = await f.toReview({ stageAgentSettings })
-  assert.equal(run.candidates.find(c => c.artifactType === 'manuscript').evidence.executionBackend, 'grok_acp')
+  assert.equal(run.candidates.find(c => c.artifactType === 'manuscript').evidence.executionBackend, provider + '_acp')
   assert.equal(f.store.loadWorkspace(f.book.project.id).chapters[0].manuscript, '正式旧稿。')
   await f.runtime.continueCollaborativeReview({ runId: run.id, issueIds: ['0'] })
   run = await f.waiting(run.id, 'confirm-draft')
-  assert.deepEqual(acpCalls.map(c => [c.provider,c.model,c.effort]), [['grok','grok-write','high'], ['grok','grok-repair','low']])
+  assert.deepEqual(acpCalls.map(c => [c.provider,c.model,c.effort]), [[provider,'grok-write','high'], [provider,'grok-repair','low']])
   assert.deepEqual(acpCalls[1].extra.collaborativeRepair.issues.map(i => i.id), ['ticket'])
   assert.equal(f.store.loadWorkspace(f.book.project.id).chapters[0].manuscript, '正式旧稿。')
   assert.deepEqual(run.modelRoutes.stageAgentSettings, stageAgentSettings)

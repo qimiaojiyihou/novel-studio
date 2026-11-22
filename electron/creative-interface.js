@@ -423,7 +423,8 @@ export class CreativeInterface {
     }
     if (operation === 'run.start' || operation === 'run.start-inline') {
       // External callers never choose connection identifiers or overwrite frozen routes.
-      const payload = pick(input, ['projectId','chapterId','workflowId','task','intent','target','instruction','targetLength','executionMode','modelProfileId','reviewerProfileId','codexModel','codexReasoningEffort','codexFastMode','freshStart'])
+      const payload = pick(input, ['projectId','chapterId','workflowId','task','intent','target','instruction','targetLength','executionMode','modelProfileId','reviewerProfileId','agentProvider','codexModel','codexReasoningEffort','codexFastMode','antigravityModel','antigravityReasoningEffort','freshStart'])
+      if (payload.agentProvider !== undefined && !['codex','antigravity','claude','grok','qoder'].includes(payload.agentProvider)) fail('INVALID_INPUT', '请选择已支持的创作 Agent')
       return call(operation === 'run.start' ? 'agent:start' : 'agent:start-inline', { ...payload, _creativeRequestId: journalId, executionMode: payload.executionMode || 'codex' })
     }
     if (operation === 'candidate.propose') {

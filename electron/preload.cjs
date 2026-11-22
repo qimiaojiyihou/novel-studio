@@ -144,6 +144,7 @@ contextBridge.exposeInMainWorld('novelStudio', {
   openCodexProject: (projectId) => ipcRenderer.invoke('codex:open-project', projectId),
   openClaudeProject: (projectId) => ipcRenderer.invoke('claude:open-project', projectId),
   openGrokProject: (projectId) => ipcRenderer.invoke('grok:open-project', projectId),
+  openAntigravityProject: (projectId) => ipcRenderer.invoke('antigravity:open-project', projectId),
   getWorkDesignSync: (projectId) => ipcRenderer.invoke('work-design:state', projectId),
   bindWorkDesignSync: (payload) => ipcRenderer.invoke('work-design:bind', payload),
   getWorkDesignPrompt: (payload) => ipcRenderer.invoke('work-design:prompt', payload),

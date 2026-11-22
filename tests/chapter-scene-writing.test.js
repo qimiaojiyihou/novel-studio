@@ -18,7 +18,7 @@ test('each draft request includes only its scene, applicable prose and preceding
   assert.match(second.messages[1].content, /旁白跟着人物走/)
   assert.doesNotMatch(second.messages[1].content, /固定原文|只有第一场能看到的原文|算价钱/)
   const step = { candidateType: 'manuscript', input: {} }
-  assert.deepEqual(chapterWritingScenes(input, 'codex', step), scenes)
+  for (const provider of ['codex', 'antigravity']) assert.deepEqual(chapterWritingScenes(input, provider, step), scenes)
   assert.deepEqual(chapterWritingScenes({ ...input, intent: 'continue' }, 'codex', step), [])
   assert.deepEqual(chapterWritingScenes(input, 'claude', step), [])
 })

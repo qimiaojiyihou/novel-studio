@@ -61,7 +61,7 @@ export async function setupOperatorWorkspace({
   return {
     ...installed,
     interfaceDirectory: path.resolve(interfaceDirectory),
-    next: '在 Codex 中打开此书籍工作区并新建任务；任务会读取 AGENTS.md，可将 NOVEL-STUDIO-TASK.md 作为首次消息。',
+    next: `在 ${descriptor.agentProvider === 'antigravity' ? 'Antigravity' : 'Codex'} 中打开此书籍工作区并新建任务，按 NOVEL-STUDIO-TASK.md 核对本书状态。`,
   }
 }
 

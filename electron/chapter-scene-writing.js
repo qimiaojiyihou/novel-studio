@@ -7,7 +7,7 @@ import { manuscriptCharacterCount } from './manuscript-checks.js'
 import { selectSceneSample, voicePassage } from './reference-voice.js'
 
 export function chapterWritingScenes(input, provider, step) {
-  if (provider !== 'codex' || input.task !== 'chapter' || input.intent !== 'draft' ||
+  if (!['codex', 'antigravity'].includes(provider) || input.task !== 'chapter' || input.intent !== 'draft' ||
       step.candidateType !== 'manuscript' || step.input?.revision || step.input?.patchSource ||
       step.input?.conversationMode === 'discuss') return []
   const planned = input.chapter?.scenePlan?.scenes

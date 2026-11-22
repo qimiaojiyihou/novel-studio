@@ -37,18 +37,18 @@
               {{ selectedAgentRuntime?.available ? '运行时已检测' : '运行时待检查' }}
             </span>
           </div>
-          <p class="codex-agent-intro">作为独立执行方式运行创作工作流。{{ codexDraft.agentProvider === 'claude' ? 'Claude Code 通过官方 Agent SDK 调用本机 CLI，支持流式输出和会话续接；只读取任务镜像，生成候选后由你确认写入。' : codexDraft.agentProvider === 'grok' ? 'Grok Build 通过本机 ACP 长会话工作，复用 grok login 登录态；每本书独立目录，候选确认后才写入。' : codexDraft.agentProvider === 'qoder' ? 'Qoder 通过本机 qoder / qodercn 的 --acp 模式建立长会话，复用 CLI 登录状态。' : 'Codex 优先使用 ACP 长会话；启动失败且尚未产生输出时，自动进入只读 exec 兼容模式。' }}</p>
+          <p class="codex-agent-intro">作为独立执行方式运行创作工作流。{{ codexDraft.agentProvider === 'claude' ? 'Claude Code 通过官方 Agent SDK 调用本机 CLI，支持流式输出和会话续接；只读取任务镜像，生成候选后由你确认写入。' : codexDraft.agentProvider === 'antigravity' ? 'Antigravity 通过本机 agy 的 ACP 会话生成候选，每本书使用独立目录。' : codexDraft.agentProvider === 'grok' ? 'Grok Build 通过本机 ACP 长会话工作，复用 grok login 登录态；每本书独立目录，候选确认后才写入。' : codexDraft.agentProvider === 'qoder' ? 'Qoder 通过本机 qoder / qodercn 的 --acp 模式建立长会话，复用 CLI 登录状态。' : 'Codex 优先使用 ACP 长会话；启动失败且尚未产生输出时，自动进入只读 exec 兼容模式。' }}</p>
           <div class="codex-proof-grid">
             <article><span>{{ codexDraft.agentProvider === 'claude' ? 'Agent SDK' : 'ACP' }}</span><strong>{{ selectedAgentRuntime?.adapterVersion || '—' }}</strong><small>{{ integrityLabel }}</small></article>
             <article><span>CLI</span><strong>{{ selectedAgentRuntime?.cliVersion || (selectedAgentRuntime?.available ? '已检测' : '—') }}</strong><small>{{ codexDraft.agentProvider !== 'codex' ? (selectedAgentRuntime?.executablePath || '等待填写 CLI 路径') : (codexStatus.runtime?.source === 'managed' ? '独立更新组件' : '应用内置组件') }}</small></article>
             <article><span>认证</span><strong>{{ agentAuthLabel }}</strong><small>{{ agentAuthDetail }}</small></article>
           </div>
           <div class="codex-settings-grid">
-            <label><span>Agent 提供方</span><select v-model="codexDraft.agentProvider"><option value="codex">Codex</option><option value="qoder">Qoder</option><option value="claude">Claude Code</option><option value="grok">Grok Build</option></select></label>
-            <template v-if="codexDraft.agentProvider === 'grok'">
-              <label class="wide"><span>Grok Build CLI 路径</span><input v-model.trim="codexDraft.grokCliPath" @change="refreshGrokModels(true)" placeholder="留空自动检测，例如 ~/.grok/bin/grok" /><small>先在终端运行 grok login。应用只复用本机登录态，不读取、显示或保存令牌；Grok API 配置保留在下方模型列表。</small></label>
-              <label><span>Grok Build 默认模型</span><select v-model="codexDraft.grokModel" aria-label="Grok Build 默认模型" @change="refreshGrokModels(true)"><option value="">CLI 默认{{ grokDefaultModel ? ` · ${grokDefaultModel}` : '' }}</option><option v-for="option in grokModelOptions" :key="option.value" :value="option.value">{{ option.name }}</option><option v-if="codexDraft.grokModel && !grokModelOptions.some(o => o.value === codexDraft.grokModel)" :value="codexDraft.grokModel">{{ codexDraft.grokModel }} · 待验证</option></select></label>
-              <label><span>Grok Build 思考强度</span><select v-model="codexDraft.grokReasoningEffort" aria-label="Grok Build 思考强度"><option value="">模型默认</option><option v-for="option in grokEffortOptions" :key="option.value" :value="option.value">{{ option.name }} · {{ option.value }}</option><option v-if="codexDraft.grokReasoningEffort && !grokEffortOptions.some(o => o.value === codexDraft.grokReasoningEffort)" :value="codexDraft.grokReasoningEffort">{{ codexDraft.grokReasoningEffort }} · 待验证</option></select><small>模型与强度从当前 ACP 会话读取，调用前回读验证；新任务使用这里保存的选择。</small></label>
+            <label><span>Agent 提供方</span><select v-model="codexDraft.agentProvider"><option value="codex">Codex</option><option value="qoder">Qoder</option><option value="claude">Claude Code</option><option value="grok">Grok Build</option><option value="antigravity">Antigravity</option></select></label>
+            <template v-if="nativeProvider">
+              <label class="wide"><span>{{ agentName }} CLI 路径</span><input v-model.trim="codexDraft[nativeProvider + 'CliPath']" @change="refreshNativeModels(true)" :placeholder="nativeProvider === 'antigravity' ? '留空自动检测，例如 ~/.gemini/bin/agy' : '留空自动检测，例如 ~/.grok/bin/grok'" /><small>{{ nativeProvider === 'antigravity' ? '首次使用请在终端运行 agy 并完成登录。' : '首次使用请在终端运行 grok login。' }}</small></label>
+              <label><span>{{ agentName }} 默认模型</span><select v-model="codexDraft[nativeProvider + 'Model']" :aria-label="agentName + ' 默认模型'" @change="refreshNativeModels(true)"><option value="">CLI 默认{{ nativeDefaultModel ? ` · ${nativeDefaultModel}` : '' }}</option><option v-for="option in nativeModelOptions" :key="option.value" :value="option.value">{{ option.name }}</option><option v-if="codexDraft[nativeProvider + 'Model'] && !nativeModelOptions.some(o => o.value === codexDraft[nativeProvider + 'Model'])" :value="codexDraft[nativeProvider + 'Model']">{{ codexDraft[nativeProvider + 'Model'] }} · 待验证</option></select></label>
+              <label><span>{{ agentName }} 思考强度</span><select v-model="codexDraft[nativeProvider + 'ReasoningEffort']" :aria-label="agentName + ' 思考强度'"><option value="">模型默认</option><option v-for="option in nativeEffortOptions" :key="option.value" :value="option.value">{{ option.name }} · {{ option.value }}</option><option v-if="codexDraft[nativeProvider + 'ReasoningEffort'] && !nativeEffortOptions.some(o => o.value === codexDraft[nativeProvider + 'ReasoningEffort'])" :value="codexDraft[nativeProvider + 'ReasoningEffort']">{{ codexDraft[nativeProvider + 'ReasoningEffort'] }} · 待验证</option></select><small>模型与强度从当前 ACP 会话读取，调用前回读验证；新任务使用这里保存的选择。</small></label>
             </template>
             <template v-if="codexDraft.agentProvider === 'claude'">
               <label><span>Claude Code 认证</span><select v-model="codexDraft.claudeAuthMethod" @change="refreshClaudeModels(true)"><option value="cli">本机 Claude Code 登录</option><option value="environment">环境 API Key</option></select></label>
@@ -97,9 +97,10 @@
             <button v-if="codexDraft.agentProvider === 'codex'" class="outline-button" :disabled="codexBusy" @click="authenticateCodex">{{ codexDraft.authMethod === 'environment' ? '使用环境变量认证' : '登录 ChatGPT' }}</button>
             <button class="test-button" :disabled="codexBusy" @click="testCodex">测试 {{ agentName }} {{ codexDraft.agentProvider === 'claude' ? 'SDK / 刷新模型' : 'ACP' }}</button>
             <button v-if="codexDraft.agentProvider === 'codex'" class="outline-button" :disabled="codexBusy" @click="refreshCodexModels()">刷新模型列表</button>
-            <button v-if="codexDraft.agentProvider === 'grok'" class="outline-button" :disabled="codexBusy" @click="refreshGrokModels()">刷新 Grok 模型列表</button>
+            <button v-if="nativeProvider" class="outline-button" :disabled="codexBusy" @click="refreshNativeModels()">刷新 {{ agentName }} 模型列表</button>
             <button v-if="codexDraft.agentProvider === 'claude'" class="outline-button" :disabled="codexBusy || claudeModelsLoading" @click="refreshClaudeModels()">{{ claudeModelsLoading ? '正在刷新模型…' : '刷新 Claude 模型列表' }}</button>
-            <button class="primary-button" :disabled="codexBusy" @click="saveCodex">保存 Agent 设置</button>
+            <button class="primary-button" :disabled="codexBusy" @click="saveCodex()">保存 Agent 设置</button>
+            <button v-if="isTaskAgent(codexDraft.agentProvider)" class="outline-button" :disabled="codexBusy" @click="saveCodex(true)">保存并用于全部任务路由</button>
           </div>
           <section v-if="codexDraft.agentProvider === 'codex'" class="codex-component-box" aria-label="Codex 组件更新">
             <div class="component-summary"><strong>Codex 组件更新</strong><span>当前 {{ codexStatus.components?.activeVersion || '—' }} · 内置 {{ codexStatus.components?.bundledVersion || '—' }}</span></div>
@@ -154,14 +155,16 @@
               <span class="profile-orb" :class="profile.provider"></span>
               <div class="profile-copy">
                 <strong>{{ profile.name }}</strong>
-                <small>{{ providerLabel(profile.provider) }} · {{ profile.model || '模型名称待填写' }}</small>
+                <small v-if="isTaskAgent(profile.provider)">{{ profile.model || 'CLI 默认模型' }}</small>
+                <small v-else>{{ providerLabel(profile.provider) }} · {{ profile.model || '模型名称待填写' }}</small>
               </div>
               <span v-if="profile.testedAt" class="capability-state" :class="profile.capabilities?.overall || 'unavailable'">
                 {{ capabilityOverallLabel(profile.capabilities?.overall) }}
               </span>
-              <span v-if="profile.apiKeyConfigured" class="key-state">密钥已配置</span>
+              <span v-if="isTaskAgent(profile.provider)" class="key-state">跟随创作 Agent 设置</span>
+              <span v-else-if="profile.apiKeyConfigured" class="key-state">密钥已配置</span>
               <span v-else class="key-state empty">待配置</span>
-              <button class="profile-edit" @click="editProfile(profile)">编辑</button>
+              <button v-if="!isTaskAgent(profile.provider)" class="profile-edit" @click="editProfile(profile)">编辑</button>
             </article>
           </div>
 
@@ -317,6 +320,7 @@
 </template>
 
 <script setup>
+import { isTaskAgent } from '../../electron/task-agent-profiles.js'
 import { showModelOverrides } from '../composables/model-controls.js'
 import { computed, reactive, ref, watch, onUnmounted, nextTick } from 'vue'
 import { appService } from '../services/app-service.js'
@@ -340,7 +344,7 @@ const props = defineProps({
   saveState: { type: Object, default: () => ({ state: 'idle', message: '' }) },
 })
 
-const emit = defineEmits(['project-mode', 'writing-profile', 'close', 'save-profile', 'delete-profile', 'route-change'])
+const emit = defineEmits(['project-mode', 'writing-profile', 'close', 'save-profile', 'delete-profile', 'route-change', 'agent-saved'])
 
 const taskDefinitions = [
   { id: 'chapter', label: '正文续写', description: '默认优先选择本地正文模型' },
@@ -367,16 +371,17 @@ const connectionTest = reactive({ state: 'idle', message: '' })
 const requestConfigText = ref('')
 const jsonValidation = reactive({ state: 'idle', message: '保存或测试前会自动校验' })
 const enabledProfiles = computed(() => props.settings.profiles.filter((profile) => profile.enabled))
-const codexStatus = reactive({ runtime: {}, qoderRuntime: {}, claudeRuntime: {}, grokRuntime: {}, settings: {}, components: {}, modelCatalog: {} })
-const codexDraft = reactive({ enabled: true, preferredBackend: 'codex_acp', agentProvider: 'codex', qoderCliPath: '', qoderModel: 'auto', claudeCliPath: '', claudeModel: '', claudeAuthMethod: 'cli', claudeReasoningEffort: '', grokCliPath: '', grokModel: '', grokReasoningEffort: '', model: '', reasoningEffort: 'high', fastMode: false, authMethod: 'chatgpt' })
+const codexStatus = reactive({ runtime: {}, qoderRuntime: {}, claudeRuntime: {}, grokRuntime: {}, antigravityRuntime: {}, settings: {}, components: {}, modelCatalog: {} })
+const codexDraft = reactive({ enabled: true, preferredBackend: 'codex_acp', agentProvider: 'codex', qoderCliPath: '', qoderModel: 'auto', claudeCliPath: '', claudeModel: '', claudeAuthMethod: 'cli', claudeReasoningEffort: '', antigravityCliPath: '', antigravityModel: '', antigravityReasoningEffort: '', grokCliPath: '', grokModel: '', grokReasoningEffort: '', model: '', reasoningEffort: 'high', fastMode: false, authMethod: 'chatgpt' })
 const codexMessage = reactive({ state: 'idle', text: '' })
 const codexBusy = ref(false)
-const agentName = computed(() => ({ codex: 'Codex', qoder: 'Qoder', claude: 'Claude Code', grok: 'Grok Build' }[codexDraft.agentProvider] || 'Codex'))
-const selectedAgentRuntime = computed(() => codexDraft.agentProvider === 'grok' ? codexStatus.grokRuntime : codexDraft.agentProvider === 'claude' ? codexStatus.claudeRuntime : codexDraft.agentProvider === 'qoder' ? codexStatus.qoderRuntime : codexStatus.runtime)
-const grokModelOptions = computed(() => grokChoices(codexStatus.grokRuntime?.configOptions || [], 'model'))
-const grokEffortOptions = computed(() => grokChoices(codexStatus.grokRuntime?.configOptions || [], 'reasoning_effort'))
-const grokDefaultModel = computed(() => codexStatus.grokRuntime?.configOptions?.find(o => o.id === 'model')?.currentValue || '')
-let grokDirectorySequence = 0
+const agentName = computed(() => ({ codex: 'Codex', qoder: 'Qoder', claude: 'Claude Code', grok: 'Grok Build', antigravity: 'Antigravity' }[codexDraft.agentProvider] || 'Codex'))
+const nativeProvider = computed(() => ['grok', 'antigravity'].includes(codexDraft.agentProvider) ? codexDraft.agentProvider : '')
+const selectedAgentRuntime = computed(() => nativeProvider.value ? codexStatus[nativeProvider.value + 'Runtime'] : codexDraft.agentProvider === 'claude' ? codexStatus.claudeRuntime : codexDraft.agentProvider === 'qoder' ? codexStatus.qoderRuntime : codexStatus.runtime)
+const nativeModelOptions = computed(() => grokChoices(selectedAgentRuntime.value?.configOptions || [], 'model'))
+const nativeEffortOptions = computed(() => grokChoices(selectedAgentRuntime.value?.configOptions || [], 'reasoning_effort'))
+const nativeDefaultModel = computed(() => selectedAgentRuntime.value?.configOptions?.find(o => o.id === 'model')?.currentValue || '')
+let nativeDirectorySequence = 0
 const claudeModelOptions = computed(() => claudeModelDirectory(codexStatus.claudeRuntime?.configOptions || []))
 const claudeSelectedModel = computed(() => claudeModelOptions.value.find(option => option.value === (codexDraft.claudeModel || 'default') || option.resolvedModel === codexDraft.claudeModel))
 const claudeDefaultModelLabel = computed(() => {
@@ -398,12 +403,12 @@ const claudeEffortOptions = computed(() => {
   return levels.map(value => ({ value, name: `${labels[value] || value} · ${value}` }))
 })
 const integrityLabel = computed(() => ({ verified: '摘要校验通过', development: '开发环境校验', external: '本机外部运行时', invalid: '摘要或版本不匹配', missing: '资源缺失' }[selectedAgentRuntime.value?.integrity] || '等待诊断'))
-const agentAuthLabel = computed(() => codexDraft.agentProvider === 'grok' ? 'Grok 本机登录态' : codexDraft.agentProvider === 'qoder'
+const agentAuthLabel = computed(() => nativeProvider.value ? agentName.value + ' 本机登录态' : codexDraft.agentProvider === 'qoder'
   ? (selectedAgentRuntime.value?.environmentAuthAvailable ? 'Qoder PAT' : 'Qoder 登录态')
   : codexDraft.agentProvider === 'claude' ? (codexDraft.claudeAuthMethod === 'environment' ? '环境 API Key' : 'Claude Code 登录态')
   : (codexDraft.authMethod === 'environment' ? '环境变量' : 'ChatGPT'))
 const agentAuthDetail = computed(() => {
-  if (codexDraft.agentProvider === 'grok') return codexStatus.grokRuntime?.authenticatedMethod === 'cached_token' ? '已验证本机登录态，未保存凭据' : '运行 grok login 后测试 ACP'
+  if (nativeProvider.value) return selectedAgentRuntime.value?.authenticatedMethod === 'cached_token' ? '已验证本机登录态，未保存凭据' : '完成 CLI 登录后测试 ACP'
   if (codexDraft.agentProvider === 'claude') return selectedAgentRuntime.value?.authenticatedMethod ? '诊断已完成；未保存凭据' : '由官方 CLI 管理，点击测试检查'
   if (codexDraft.agentProvider === 'qoder') {
     return selectedAgentRuntime.value?.environmentAuthAvailable
@@ -448,20 +453,20 @@ const qoderModelOptions = computed(() => {
 
 watch(() => props.visible, (visible) => {
   clearInterval(componentPoll); componentPoll = null
-  if (!visible) { grokDirectorySequence++; cancelEdit(); refreshSequence++; claudeDirectorySequence++; claudeModelsLoading.value = false }
+  if (!visible) { nativeDirectorySequence++; cancelEdit(); refreshSequence++; claudeDirectorySequence++; claudeModelsLoading.value = false }
   else {
     void loadCodex()
     componentPoll = setInterval(() => { void pollComponents() }, 2000)
   }
 })
-onUnmounted(() => { grokDirectorySequence++; clearInterval(componentPoll); refreshSequence++; claudeDirectorySequence++ })
+onUnmounted(() => { nativeDirectorySequence++; clearInterval(componentPoll); refreshSequence++; claudeDirectorySequence++ })
 watch(() => codexDraft.agentProvider, provider => {
   if (applyingCodexStatus) return
-  grokDirectorySequence++; refreshSequence++; claudeDirectorySequence++; codexBusy.value = false; claudeModelsLoading.value = false
+  nativeDirectorySequence++; refreshSequence++; claudeDirectorySequence++; codexBusy.value = false; claudeModelsLoading.value = false
   if (!props.visible) return
   if (provider === 'codex') void refreshCodexModels(false, true)
   if (provider === 'claude') void refreshClaudeModels(true)
-  if (provider === 'grok') void refreshGrokModels(true)
+  if (nativeProvider.value) void refreshNativeModels(true)
 })
 watch(() => [codexDraft.claudeCliPath, codexDraft.claudeAuthMethod], () => {
   if (applyingCodexStatus) return
@@ -482,7 +487,7 @@ async function loadCodex() {
     if (!loaded.runtime?.configOptions?.length && loaded.modelCatalog?.cached) codexStatus.runtime.configOptions = loaded.modelCatalog.configOptions
     if (props.visible && codexDraft.agentProvider === 'codex') await refreshCodexModels(false, true)
     if (props.visible && codexDraft.agentProvider === 'claude') await refreshClaudeModels(true)
-    if (props.visible && codexDraft.agentProvider === 'grok') await refreshGrokModels(true)
+    if (props.visible && nativeProvider.value) await refreshNativeModels(true)
   } catch (error) {
     Object.assign(codexMessage, { state: 'error', text: `Codex 状态读取失败：${error.message}` })
   } finally { applyingCodexStatus = false }
@@ -523,12 +528,13 @@ async function componentAction(action) {
   } finally { componentWorking.value = false }
 }
 
-async function saveCodex() {
+async function saveCodex(applyToTaskRoutes = false) {
   codexBusy.value = true
   try {
-    const saved = await appService.saveCodexSettings(codexDraft)
+    const saved = await appService.saveCodexSettings({ ...codexDraft, applyToTaskRoutes })
     Object.assign(codexDraft, saved)
-    Object.assign(codexMessage, { state: 'success', text: `${agentName.value} Agent 设置已保存；凭据继续由对应 CLI 登录态或环境变量维护。` })
+    emit('agent-saved')
+    Object.assign(codexMessage, { state: 'success', text: applyToTaskRoutes ? `已将创作 Agent 和全部任务路由设为 ${agentName.value}。` : `${agentName.value} Agent 设置已保存；凭据继续由对应 CLI 登录态或环境变量维护。` })
   } catch (error) {
     Object.assign(codexMessage, { state: 'error', text: `保存失败：${error.message}` })
   } finally { codexBusy.value = false }
@@ -548,7 +554,7 @@ async function authenticateCodex() {
 
 async function testCodex() {
   if (codexDraft.agentProvider === 'claude') return refreshClaudeModels()
-  if (codexDraft.agentProvider === 'grok') return refreshGrokModels(false, true)
+  if (nativeProvider.value) return refreshNativeModels(false, true)
   codexBusy.value = true
   Object.assign(codexMessage, { state: 'testing', text: `正在校验 ${agentName.value} 执行器与模型目录…` })
   try {
@@ -566,22 +572,23 @@ async function testCodex() {
   } finally { codexBusy.value = false }
 }
 
-async function refreshGrokModels(automatic = false, verify = false) {
+async function refreshNativeModels(automatic = false, verify = false) {
   await nextTick()
-  if (!props.visible || codexDraft.agentProvider !== 'grok') return
-  const sequence = ++grokDirectorySequence
-  const model = codexDraft.grokModel, configuredPath = codexDraft.grokCliPath.trim()
+  const provider = nativeProvider.value
+  if (!props.visible || !provider) return
+  const sequence = ++nativeDirectorySequence
+  const model = codexDraft[provider + 'Model'], configuredPath = codexDraft[provider + 'CliPath'].trim()
   codexBusy.value = true
   try {
-    const payload = { agentProvider: 'grok', grokCliPath: configuredPath, model,
-      reasoningEffort: verify ? codexDraft.grokReasoningEffort : '', automatic }
+    const payload = { agentProvider: provider, [provider + 'CliPath']: configuredPath, model,
+      reasoningEffort: verify ? codexDraft[provider + 'ReasoningEffort'] : '', automatic }
     const result = await (verify ? appService.testCodex(payload) : appService.getCodexModels(payload))
-    if (sequence !== grokDirectorySequence || !props.visible || codexDraft.agentProvider !== 'grok' || codexDraft.grokModel !== model || codexDraft.grokCliPath.trim() !== configuredPath || result.skipped) return
-    codexStatus.grokRuntime = { ...codexStatus.grokRuntime, ...result.status.runtime, configOptions: result.status.configOptions }
+    if (sequence !== nativeDirectorySequence || !props.visible || nativeProvider.value !== provider || codexDraft[provider + 'Model'] !== model || codexDraft[provider + 'CliPath'].trim() !== configuredPath || result.skipped) return
+    codexStatus[provider + 'Runtime'] = { ...codexStatus[provider + 'Runtime'], ...result.status.runtime, configOptions: result.status.configOptions }
     Object.assign(codexMessage, { state: 'success', text: result.message })
   } catch (error) {
-    if (sequence === grokDirectorySequence && props.visible && codexDraft.agentProvider === 'grok') Object.assign(codexMessage, { state: 'error', text: error.message })
-  } finally { if (sequence === grokDirectorySequence) codexBusy.value = false }
+    if (sequence === nativeDirectorySequence && props.visible && nativeProvider.value === provider) Object.assign(codexMessage, { state: 'error', text: error.message })
+  } finally { if (sequence === nativeDirectorySequence) codexBusy.value = false }
 }
 
 async function refreshClaudeModels(automatic = false) {

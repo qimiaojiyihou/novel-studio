@@ -1,3 +1,4 @@
+import { taskAgentProfile, isTaskAgent } from './task-agent-profiles.js'
 import { PROMPT_SNAPSHOT_SCHEMA_VERSION } from './prompt-templates.js'
 import { loadSceneForeshadows, createManuscriptRecall } from './scene-foreshadow.js'
 import { chapterWritingScenes, compileChapterScene } from './chapter-scene-writing.js'
@@ -6,7 +7,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, shell, safeStorage } from 'e
 import { createReaderPublisher } from './reader-publisher.js'
 import { applicationMenuTemplate } from './application-menu.js'
 import { CREATIVE_BUILD_ID } from './build-info.js'
-import { collaborativeWorkflow, collaborativeProfile, COLLABORATIVE_WORKFLOW_ID } from './collaborative-writing.js'
+import { collaborativeAgentProvider, collaborativeWorkflow, collaborativeProfile, COLLABORATIVE_WORKFLOW_ID } from './collaborative-writing.js'
 import { deleteProjectOffMainThread } from './project-deletion.js'
 import { runStorageMaintenanceBatch, runAutomaticHistoryCleanup } from './storage-maintenance-runner.js'
 import { readHistoryCleanupSettings, saveHistoryCleanupSettings, historyCleanupDue } from './automatic-history-cleanup.js'
@@ -183,6 +184,7 @@ import { runWithStructuredOutputRetry } from './structured-output-retry.js'
 import { AgentRuntime, manuscriptLengthRange } from './agent-runtime.js'
 import { CodexAgentGateway, inspectCodexRuntime } from './codex-agent-gateway.js'
 import { QoderAgentGateway, inspectQoderRuntime } from './qoder-agent-gateway.js'
+import { AntigravityAgentGateway, inspectAntigravityRuntime } from './antigravity-agent-gateway.js'
 import { GrokAgentGateway, inspectGrokRuntime } from './grok-agent-gateway.js'
 import { ClaudeAgentGateway, inspectClaudeRuntime } from './claude-agent-gateway.js'
 import { AgentGatewayRouter, agentProviderLabel, agentProviderModel, agentProviderReasoningEffort, agentProviderBackend, normalizeAgentProvider, agentRunSettings } from './agent-gateway-router.js'
@@ -207,6 +209,7 @@ let codexComponents = null
 let codexModelCatalog = null
 let codexComponentTimer = null
 let qoderGateway = null
+let antigravityGateway = null
 let grokGateway = null
 let claudeGateway = null
 let agentGateway = null
@@ -248,6 +251,9 @@ const nativeIpcMain = ipcMain
 const codexSessionModelApprovalProjects = new Set()
 
 const modelGateway = createModelGateway({
+  createTaskAgent: provider => provider === 'antigravity'
+    ? new AntigravityAgentGateway({ settingsProvider: loadCodexSettings })
+    : new CodexAgentGateway({ appPath: path.join(__dirname, '..'), resourcesPath: process.resourcesPath, managedRoot: codexComponents?.selectedRoot() }),
   getGoRuntime: () => ({
     status: goServiceStatus,
     baseUrl: goServiceBaseUrl,
@@ -309,15 +315,24 @@ function mirrorForRun(run) {
   })
 }
 
-function codexBookWorkspaceForProject(projectId) {
+async function prepareBookOperator(projectId, provider) {
   const project = listProjects().find((item) => item.id === projectId)
   if (!project) throw new Error('项目不存在')
-  return createCodexBookWorkspace({ baseDirectory: getLibraryDirectory(), project })
+  const workspace = createCodexBookWorkspace({ baseDirectory: getLibraryDirectory(), project, provider })
+  const setupModule = app.isPackaged
+    ? path.join(process.resourcesPath, 'scripts', 'setup-operator-workspace.mjs')
+    : path.join(__dirname, '..', 'scripts', 'setup-operator-workspace.mjs')
+  const { setupOperatorWorkspace } = await import(pathToFileURL(setupModule).href)
+  const operator = await setupOperatorWorkspace({
+    workspace: workspace.root,
+    interfaceDirectory: path.join(app.getPath('userData'), 'creative-interface'),
+  })
+  return { root: workspace.root, projectId: operator.projectId, operator: { projectId: operator.projectId, clientId: operator.clientId, taskGuide: operator.taskGuide, changedFiles: operator.changedFiles } }
 }
 
 function repairMissingCodexBookWorkspaces() {
   const baseDirectory = getLibraryDirectory()
-  for (const project of listProjects()) for (const provider of ['codex', 'claude', 'grok']) {
+  for (const project of listProjects()) for (const provider of ['codex', 'claude', 'grok', 'antigravity']) {
     if (findCodexBookWorkspace({ baseDirectory, projectId: project.id, provider })) continue
     try {
       createCodexBookWorkspace({ baseDirectory, project, provider })
@@ -568,7 +583,7 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
     model: run.modelRoutes?.codexModel ?? agentProviderModel(codexSettings, agentProvider),
     reasoningEffort: run.modelRoutes?.codexReasoningEffort ?? agentProviderReasoningEffort(codexSettings, agentProvider),
     fastMode: agentProvider === 'codex' && (run.modelRoutes?.codexFastMode ?? Boolean(codexSettings?.fastMode)),
-    authMethod: agentProvider === 'grok' ? 'cached_token' : run.modelRoutes?.codexAuthMethod ?? (agentProvider === 'claude' ? codexSettings?.claudeAuthMethod || 'cli' : codexSettings?.authMethod || 'chatgpt'),
+    authMethod: ['antigravity','grok'].includes(agentProvider) ? 'cached_token' : run.modelRoutes?.codexAuthMethod ?? (agentProvider === 'claude' ? codexSettings?.claudeAuthMethod || 'cli' : codexSettings?.authMethod || 'chatgpt'),
   }
   const agentLabel = agentProviderLabel(codexRunSettings.agentProvider)
   const inlineRevision = inlineAction?.revision || null
@@ -821,7 +836,7 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
       snapshot.displayTitle = sceneTitle
       const sceneRecord = startGenerationRecord({ taskId: `scene-${run.id}-${step.id}-${index}-${Date.now()}`,
         task: step.task, projectId: run.projectId, chapterId: run.chapterId, model: generationRecord.model,
-        agentRunId: run.id, agentStepId: step.id, executionBackend: 'codex_acp', intent, retryOfId,
+        agentRunId: run.id, agentStepId: step.id, executionBackend: agentProviderBackend(codexRunSettings.agentProvider), intent, retryOfId,
         parentGenerationId: generationRecord.id, promptSnapshot: snapshot,
         request: { projectId: run.projectId, chapterId: run.chapterId, sceneNumber: index + 1 } })
       return { isolatedScene: true, displayTitle: sceneTitle,
@@ -836,7 +851,7 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
     agentProvider: codexRunSettings.agentProvider,
     reasoningEffort: codexRunSettings.reasoningEffort,
     fastMode: Boolean(codexRunSettings.fastMode),
-    authMethod: codexRunSettings.agentProvider === 'grok' ? 'cached_token' : codexRunSettings.agentProvider === 'qoder'
+    authMethod: ['antigravity','grok'].includes(codexRunSettings.agentProvider) ? 'cached_token' : codexRunSettings.agentProvider === 'qoder'
       ? (process.env.QODER_PERSONAL_ACCESS_TOKEN ? 'environment' : 'qoder-login')
       : codexRunSettings.agentProvider === 'claude' ? (codexRunSettings.authMethod === 'environment' ? 'api-key' : 'claude-login')
       : (codexRunSettings.authMethod === 'environment' ? 'api-key' : 'chat-gpt'),
@@ -885,7 +900,7 @@ async function runAgentAppModel({ run, step, eventContext, extra, signal }) {
     if (!generationRecordId) throw new Error('应用模型质量评审缺少正文生成记录')
     const report = await reviewGenerationQuality(eventContext, {
       generationRecordId,
-      reviewerProfileId: run.modelRoutes?.reviewerProfileId || '',
+      reviewerProfileId: run.modelRoutes?.reviewerProfileId || run.modelRoutes?.modelProfileId || '',
       taskId,
       agentRunId: run.id,
       agentStepId: step.id,
@@ -1134,7 +1149,7 @@ async function applyAgentCandidate({ run, candidate, applyOptions = {} }) {
     const sourceGeneration = getGenerationRecord(inlineTarget?.sourceGenerationId || '')
     if (!sourceGeneration || sourceGeneration.projectId !== run.projectId) throw new Error('质量评审缺少有效生成记录')
     const chapter = getWorkspaceChapter({ projectId: run.projectId, chapterId: run.chapterId })
-    const codexBackends = new Set(['codex_acp', 'codex_exec', 'qoder_acp', 'claude_sdk', 'grok_acp'])
+    const codexBackends = new Set(['codex_acp', 'codex_exec', 'qoder_acp', 'claude_sdk', 'grok_acp', 'antigravity_acp'])
     const sourceRemote = codexBackends.has(sourceGeneration.executionBackend)
       || qualityEvidenceExecution(sourceGeneration, 'remote') === 'remote'
     const reviewerRemote = codexBackends.has(candidate.evidence?.executionBackend)
@@ -1225,7 +1240,11 @@ async function initializeCodexIntegration() {
     shouldAutoApprove: ({ actionType, projectId }) => actionType === 'model_call' && codexSessionModelApprovalProjects.has(projectId),
     onGlobalEvent: onGlobalAgentEvent,
   })
-  agentGateway = new AgentGatewayRouter({ repository, codex: codexGateway, qoder: qoderGateway, claude: claudeGateway, grok: grokGateway })
+  antigravityGateway = new AntigravityAgentGateway({ repository, settingsProvider: loadCodexSettings,
+    shouldAutoApprove: ({ actionType, projectId }) => actionType === 'model_call' && codexSessionModelApprovalProjects.has(projectId),
+    onGlobalEvent: onGlobalAgentEvent,
+  })
+  agentGateway = new AgentGatewayRouter({ repository, codex: codexGateway, qoder: qoderGateway, claude: claudeGateway, grok: grokGateway, antigravity: antigravityGateway })
   codexModelCatalog = new CodexModelCatalog({
     file: path.join(app.getPath('userData'), 'codex-model-catalog.json'),
     identity: () => {
@@ -1248,7 +1267,7 @@ async function initializeCodexIntegration() {
     completeCodexGeneration,
     runIndependentReview: async ({ run, step, sourceCandidate, eventContext, signal }) => {
       const profileId = run.modelRoutes?.reviewerProfileId || (run.executionMode === 'codex' ? 'codex' : loadModelSettings().routes?.quality_review) || ''
-      const useCodex = ['codex', 'grok-build'].includes(profileId)
+      const useCodex = collaborativeAgentProvider(profileId)
       if (!useCodex && !loadModelSettings().profiles.some(profile => profile.id === profileId && profile.enabled)) throw new Error('请为独立审稿选择质量评审路由或 Codex 新会话')
       let child = step.output?.reviewRunId ? getAgentRun(step.output.reviewRunId) : null
       if (!child) {
@@ -1299,12 +1318,12 @@ async function initializeCodexIntegration() {
       })
       const sourceBackend = source.executionBackend || sourceCandidate.evidence?.executionBackend || ''
       const reviewerBackend = result.backend || result.execution || ''
-      const realCodexBackends = new Set(['codex_acp', 'codex_exec', 'qoder_acp', 'claude_sdk', 'grok_acp'])
+      const realCodexBackends = new Set(['codex_acp', 'codex_exec', 'qoder_acp', 'claude_sdk', 'grok_acp', 'antigravity_acp'])
       const report = createQualityReport({
         projectId: run.projectId,
         chapterId: run.chapterId,
         generationRecordId: source.id,
-        reviewerProfileId: run.modelRoutes?.reviewerProfileId === 'codex' ? '' : run.modelRoutes?.reviewerProfileId || '',
+        reviewerProfileId: collaborativeAgentProvider(run.modelRoutes?.reviewerProfileId) ? '' : run.modelRoutes?.reviewerProfileId || '',
         deterministicChecks,
         modelReview: review,
         execution: qualityEvidenceExecution(source, realCodexBackends.has(reviewerBackend) ? 'remote' : reviewerBackend),
@@ -1321,7 +1340,7 @@ async function initializeCodexIntegration() {
           knowledgeCenter: loadKnowledgeCenter(run.projectId),
           intent: 'draft',
         })
-      : qualityPreflight({ projectId: run.projectId, chapterId: run.chapterId, intent: 'draft' }),
+      : qualityPreflight({ projectId: run.projectId, chapterId: run.chapterId, modelProfileId: run.modelRoutes?.modelProfileId, intent: 'draft' }),
     applyCandidate: async (input) => {
       await applyAgentCandidate(input)
       invalidateCreativeDependencies(openDatabase(), input.run.projectId, { excludeArtifactId: input.candidate.id })
@@ -1454,6 +1473,7 @@ function runtimeInfo() {
     codex,
     qoder,
     grok: grokGateway?.inspectRuntime?.() || inspectGrokRuntime({ configuredPath: loadCodexSettings()?.grokCliPath || '' }),
+    antigravity: antigravityGateway?.inspectRuntime?.() || inspectAntigravityRuntime({ configuredPath: loadCodexSettings()?.antigravityCliPath || '' }),
     claude: claudeGateway?.inspectRuntime?.() || inspectClaudeRuntime({ configuredPath: loadCodexSettings()?.claudeCliPath || '' }),
     agentProvider: loadCodexSettings()?.agentProvider || 'codex',
   }
@@ -1604,7 +1624,7 @@ function compactGenerationEvent(event = {}) {
   }).filter(([, value]) => value !== undefined && value !== ''))
 }
 
-async function runGenerationTask(event, payload = {}, { retryOfId = '' } = {}) {
+async function runGenerationTask(event, payload = {}, { retryOfId = '', benchmarkProfile } = {}) {
   if (payload.referenceStyleAnalysis) {
     if (payload.task !== 'planning_field') throw new Error('参考小说分析任务类型不匹配')
     const packet = createReferenceNovelRepository(openDatabase()).taskPacket({ projectId: payload.projectId, preference: payload.referencePreference, analysisPreset: payload.referenceAnalysisPreset, mode: payload.referenceMode, kind: payload.referenceKind, brief: payload.referenceBrief })
@@ -1654,9 +1674,9 @@ async function runGenerationTask(event, payload = {}, { retryOfId = '' } = {}) {
   const requestedProfile = modelSettings.profiles.find((profile) => profile.id === payload.modelProfileId)
   const modelProfileId = requestedProfile?.id || routedModelProfileId
   const lockedProfile = frozenRun ? collaborativeProfile(frozenRun, modelSettings.profiles) : null
-  const modelProfile = lockedProfile || requestedProfile || modelSettings.profiles.find((profile) => profile.id === routedModelProfileId)
-  const apiKey = getModelApiKey(lockedProfile?.id || modelProfileId)
-  if (lockedProfile && !['local', 'mock'].includes(lockedProfile.provider) && !apiKey) throw new Error('本次运行所选模型缺少 API Key，请补全配置后重试')
+  const modelProfile = benchmarkProfile || lockedProfile || requestedProfile || modelSettings.profiles.find((profile) => profile.id === routedModelProfileId)
+  const apiKey = isTaskAgent(modelProfile?.provider) ? '' : getModelApiKey(lockedProfile?.id || modelProfileId)
+  if (lockedProfile && !isTaskAgent(lockedProfile.provider) && !['local', 'mock'].includes(lockedProfile.provider) && !apiKey) throw new Error('本次运行所选模型缺少 API Key，请补全配置后重试')
   const manuscript = String(chapter?.manuscript || '')
   const zhuqueRepair = payload.zhuqueDigest
     ? zhuqueRepairContext(zhuqueDetection().requireFreshResult({
@@ -1718,7 +1738,7 @@ async function runGenerationTask(event, payload = {}, { retryOfId = '' } = {}) {
     retryOfId,
     intent,
     parentGenerationId: payload.parentGenerationId || null,
-    executionBackend: payload.executionBackend || '',
+    executionBackend: isTaskAgent(modelProfile?.provider) ? agentProviderBackend(modelProfile.provider) : payload.executionBackend || '',
     agentRunId: payload.agentRunId || null,
     agentStepId: payload.agentStepId || null,
   })
@@ -1749,7 +1769,8 @@ async function runGenerationTask(event, payload = {}, { retryOfId = '' } = {}) {
       output: generationOutput(result),
       attemptCount: result.attemptCount || 1,
       events: recordEvents,
-      executionSnapshot: { backend: result.execution || 'app_model', model: result.model || modelProfile?.model || null },
+      executionBackend: result.backend || '',
+      executionSnapshot: { backend: result.backend || result.execution || 'app_model', model: result.modelSnapshot || result.model || modelProfile?.model || null },
     })
     return { ...result, generationRecordId: generationRecord.id, contextDiagnostics: compiledPrompt.snapshot.contextDiagnostics, intent, cursorOffset }
   } catch (error) {
@@ -1790,7 +1811,7 @@ function qualityPreflight(payload = {}) {
   const profileId = payload.modelProfileId || settings.routes.chapter || ''
   const profile = settings.profiles.find((item) => item.id === profileId && item.enabled)
   const needsKey = profile && !['local', 'mock'].includes(profile.provider)
-  const modelReady = Boolean(profile?.baseUrl && profile?.model && (!needsKey || profile.apiKeyConfigured))
+  const modelReady = isTaskAgent(profile?.provider) || Boolean(profile?.baseUrl && profile?.model && (!needsKey || profile.apiKeyConfigured))
   if (!modelReady) {
     const modelError = {
       id: 'technical-model-config', label: '正文生成模型配置完整', passed: false, critical: true, severity: 'high',
@@ -1806,7 +1827,7 @@ function qualityPreflight(payload = {}) {
   return report
 }
 
-async function reviewGenerationQuality(event, payload = {}) {
+async function reviewGenerationQuality(event, payload = {}, options = {}) {
   const source = getGenerationRecord(payload.generationRecordId)
   if (!source || source.status !== 'completed') throw new Error('请选择已完成的生成记录进行评审')
   if (!['chapter', 'chapter_card', 'scene_plan'].includes(source.task)) throw new Error('当前生成类型暂不进入创作质量评审')
@@ -1834,7 +1855,7 @@ async function reviewGenerationQuality(event, payload = {}) {
       output: source.output,
       promptSnapshot: source.promptSnapshot,
     },
-  })
+  }, options)
   if (result.cancelled) return result
   const report = createQualityReport({
     projectId: source.projectId,
@@ -1969,6 +1990,9 @@ async function runBenchmark(event, payload = {}) {
     reviewerProfileId: payload.reviewerProfileId || payload.generatorProfileId,
     fixture,
   })
+  const benchmarkProfiles = new Map(loadModelSettings().profiles
+    .filter(profile => isTaskAgent(profile.provider) && [run.generatorProfileId, run.reviewerProfileId].includes(profile.id))
+    .map(profile => [profile.id, profile]))
   const totalSteps = fixture.id === PROMPT_EVAL_BENCHMARK.id ? promptEvalSuite().cases.length * 2 : 22
   activeBenchmarkControls.set(run.id, { paused: false, cancelled: false })
   updateBenchmarkRun(run.id, { status: 'running', summary: { completedSteps: 0, totalSteps, paused: false } })
@@ -1998,7 +2022,7 @@ async function runBenchmark(event, payload = {}) {
             taskId: attemptTaskId,
             task,
             projectId: run.projectId,
-          }, { retryOfId })
+          }, { retryOfId, benchmarkProfile: benchmarkProfiles.get(attemptPayload.modelProfileId) })
         },
         onRetry: ({ error, nextAttempt, retryOfId }) => {
           publishBenchmarkEvent(event, {
@@ -2138,7 +2162,7 @@ async function runBenchmark(event, payload = {}) {
           generationRecordId: manuscript.generationRecordId,
           reviewerProfileId: run.reviewerProfileId,
           taskId: qualityTaskId,
-        })
+        }, { benchmarkProfile: benchmarkProfiles.get(run.reviewerProfileId) })
         if (report.cancelled) throw benchmarkCancelledError()
         const finished = finishBenchmarkStep(qualityStep.id, {
           generationRecordId: report.reviewerGenerationRecordId,
@@ -2413,13 +2437,36 @@ async function runReferenceComparison(payload) {
   const input = resume?.input || repo.comparisonInput(payload)
   let comparisonId = payload.comparisonId || ''
   let latestProgress
+  let comparisonGateway
   let model
   if (activeComparisons.has(payload.projectId)) throw new Error('本书已有一组盲评正在生成')
   const controller = new AbortController()
   activeComparisons.set(payload.projectId, controller)
   try {
     let generate
-    if ((resume?.model.provider || payload.backend) === 'codex') {
+    const selectedProfileId = payload.modelProfileId || (payload.backend === 'app' ? loadModelSettings().routes.planning_field : '')
+    const backend = resume?.model.provider || (payload.backend === 'app' ? taskAgentProfile(selectedProfileId)?.provider || 'app' : payload.backend)
+    if (backend === 'antigravity' && !resume?.model.profileId) {
+      const defaults = loadCodexSettings()
+      comparisonGateway = new AntigravityAgentGateway({ settingsProvider: () => defaults })
+      const settings = resume?.model || {
+        provider: backend, model: agentProviderModel(defaults, backend), reasoningEffort: agentProviderReasoningEffort(defaults, backend),
+      }
+      const cwd = path.join(app.getPath('userData'), 'codex-diagnostics')
+      fs.mkdirSync(cwd, { recursive: true, mode: 0o700 })
+      const diagnostic = await comparisonGateway.testConnection({ cwd, ...settings })
+      model = { provider: backend, model: diagnostic.selected.model, reasoningEffort: diagnostic.selected.reasoningEffort }
+      if (!model.model) throw new Error('Antigravity 尚未返回可用于同场景盲评的模型')
+      generate = async (messages, signal) => {
+        signal.throwIfAborted()
+        const result = await comparisonGateway.prompt({
+          agentRunId: randomBytes(16).toString('hex'), agentStepId: 'blind-trial', messages, signal,
+          outputSchema: { type: 'object', required: ['text'], properties: { text: { type: 'string' } } },
+          settings: { ...model, isolatedScene: true },
+        })
+        return result.structuredOutput?.text
+      }
+    } else if (backend === 'codex') {
       const defaults = loadCodexSettings()
       const settings = resume?.model || { model: agentProviderModel(defaults, 'codex'), reasoningEffort: agentProviderReasoningEffort(defaults, 'codex'), fastMode: Boolean(defaults.fastMode) }
       if (!settings.model) throw new Error('请先在 Codex 设置中选择具体模型，以便各稿使用相同配置')
@@ -2472,7 +2519,10 @@ async function runReferenceComparison(payload) {
   } catch (error) {
     if (!comparisonId || !latestProgress) throw error
     return repo.storeComparison(input, model, latestProgress, comparisonId, error.message)
-  } finally { activeComparisons.delete(payload.projectId) }
+  } finally {
+    activeComparisons.delete(payload.projectId)
+    await comparisonGateway?.shutdown()
+  }
 }
 
 const activeImportAnalyses = new Set()
@@ -2600,7 +2650,7 @@ function registerIpc() {
     }
     const promise = (async () => {
       await deleteProjectOffMainThread({ databasePath: getDatabaseInfo().path, projectId })
-      try { for (const provider of ['codex', 'claude', 'grok']) removeCodexBookWorkspace({ baseDirectory: getLibraryDirectory(), projectId, provider }) }
+      try { for (const provider of ['codex', 'claude', 'grok', 'antigravity']) removeCodexBookWorkspace({ baseDirectory: getLibraryDirectory(), projectId, provider }) }
       catch (error) { console.warn(`[Codex] 清理书籍工作区失败：${error.message}`) }
       return loadWorkspaceCatalog()
     })()
@@ -2703,6 +2753,7 @@ function registerIpc() {
     runtime: codexGateway.inspectRuntime(),
     qoderRuntime: qoderGateway.inspectRuntime(),
     grokRuntime: grokGateway.inspectRuntime(),
+    antigravityRuntime: antigravityGateway.inspectRuntime(),
     claudeRuntime: claudeGateway.inspectRuntime(),
     settings: loadCodexSettings(),
     components: codexComponents.status(),
@@ -2720,6 +2771,8 @@ function registerIpc() {
     const before = loadCodexSettings()
     if (payload.grokCliPath !== undefined && before.grokCliPath !== payload.grokCliPath.trim()
       && grokGateway.useConfiguredPath(payload.grokCliPath)) await grokGateway.restartAdapter({ suppressErrors: true })
+    if (payload.antigravityCliPath !== undefined && before.antigravityCliPath !== payload.antigravityCliPath.trim()
+      && antigravityGateway.useConfiguredPath(payload.antigravityCliPath)) await antigravityGateway.restartAdapter({ suppressErrors: true })
     const saved = saveCodexSettings(payload)
     if (before.agentProvider !== saved.agentProvider || before.qoderCliPath !== saved.qoderCliPath) {
       await qoderGateway.restartAdapter({ suppressErrors: true })
@@ -2749,6 +2802,9 @@ function registerIpc() {
     if (provider === 'grok' && grokGateway.useConfiguredPath(payload.grokCliPath ?? loadCodexSettings().grokCliPath)) {
       await grokGateway.restartAdapter({ suppressErrors: true })
     }
+    if (provider === 'antigravity' && antigravityGateway.useConfiguredPath(payload.antigravityCliPath ?? loadCodexSettings().antigravityCliPath)) {
+      await antigravityGateway.restartAdapter({ suppressErrors: true })
+    }
     const read = async () => {
       try {
         return await gateway.testConnection({ cwd: diagnosticDirectory,
@@ -2756,13 +2812,14 @@ function registerIpc() {
           authMethod: payload.claudeAuthMethod || loadCodexSettings()?.claudeAuthMethod || 'cli', reasoningEffort: String(payload.reasoningEffort || ''), fastMode: Boolean(payload.fastMode) })
       } catch (error) {
         // A removed/renamed saved model must not block discovery of its replacement.
-        if (!['codex','grok'].includes(provider) || !directoryOnly || error.codexPhase !== 'session_config') throw error
+        if (!['codex','grok','antigravity'].includes(provider) || !directoryOnly || error.codexPhase !== 'session_config') throw error
         return { ...await gateway.testConnection({ cwd: diagnosticDirectory }), configurationWarning: error.message }
       }
     }
     const status = provider === 'codex' ? await codexModelCatalog.refresh(`${String(payload.model || '')}:${payload.reasoningEffort || ''}:${Boolean(payload.fastMode)}`, read) : await read()
     return { ok: true, status, message: provider === 'claude'
       ? 'Claude Code SDK 认证信息与模型目录已读取；未发送创作请求。实际模型权限及计费以调用结果和 Claude 账号规则为准。'
+      : provider === 'antigravity' ? 'Antigravity 已建立本机会话并读取模型目录。'
       : provider === 'grok' ? 'Grok Build 本机登录态与模型目录已验证，未发送创作请求。'
       : provider === 'qoder'
       ? 'Qoder ACP 已建立诊断会话并正常释放；未发送创作请求。'
@@ -2780,6 +2837,18 @@ function registerIpc() {
     if (error) throw new Error(error)
     return { root: workspace.root, projectId: project.id }
   })
+  ipcMain.handle('antigravity:open-project', async (_event, projectId) => {
+    const workspace = await prepareBookOperator(String(projectId || ''), 'antigravity')
+    const ide = process.platform === 'darwin' && ['/Applications', path.join(os.homedir(), 'Applications')]
+      .map(dir => path.join(dir, 'Antigravity IDE.app')).find(dir => fs.existsSync(dir))
+    if (ide) {
+      await promisify(execFile)('/usr/bin/open', ['-a', ide, workspace.root])
+      return { ...workspace, openedInIde: true }
+    }
+    const error = await shell.openPath(workspace.root)
+    if (error) throw new Error(error)
+    return { ...workspace, openedInIde: false }
+  })
   ipcMain.handle('claude:open-project', async (_event, projectId) => {
     const project = listProjects().find(item => item.id === String(projectId || ''))
     if (!project) throw new Error('项目不存在')
@@ -2789,17 +2858,9 @@ function registerIpc() {
     return { root: workspace.root, projectId: project.id }
   })
   ipcMain.handle('codex:open-project', async (_event, projectId) => {
-    const workspace = codexBookWorkspaceForProject(String(projectId || ''))
-    const setupModule = app.isPackaged
-      ? path.join(process.resourcesPath, 'scripts', 'setup-operator-workspace.mjs')
-      : path.join(__dirname, '..', 'scripts', 'setup-operator-workspace.mjs')
-    const { setupOperatorWorkspace } = await import(pathToFileURL(setupModule).href)
-    const operator = await setupOperatorWorkspace({
-      workspace: workspace.root,
-      interfaceDirectory: path.join(app.getPath('userData'), 'creative-interface'),
-    })
+    const workspace = await prepareBookOperator(String(projectId || ''), 'codex')
     const opened = await codexGateway.openDesktopWorkspace({ workspaceRoot: workspace.root, waitForRegistration: true })
-    return { ...opened, operator: { projectId: operator.projectId, clientId: operator.clientId, taskGuide: operator.taskGuide, changedFiles: operator.changedFiles } }
+    return { ...opened, operator: workspace.operator }
   })
   ipcMain.handle('work-design:state', (_event, projectId) => workDesignSync?.state(String(projectId || '')))
   ipcMain.handle('work-design:bind', (_event, payload) => workDesignSync?.saveBinding(payload || {}))
@@ -2827,8 +2888,8 @@ function registerIpc() {
         modelProfileId: payload.modelProfileId || '',
         reviewerProfileId: payload.reviewerProfileId || '',
         stageModels: payload.stageModels,
-        stageAgentSettings: Object.fromEntries(Object.entries(payload.stageModels || {}).filter(([,id]) => ['codex','grok-build'].includes(id)).map(([stage,id]) => {
-          const defaults = agentRunSettings(codexDefaults, {}, id === 'grok-build' ? 'grok' : 'codex')
+        stageAgentSettings: Object.fromEntries(Object.entries(payload.stageModels || {}).filter(([,id]) => collaborativeAgentProvider(id)).map(([stage,id]) => {
+          const defaults = agentRunSettings(codexDefaults, {}, collaborativeAgentProvider(id))
           const overrides = payload.stageAgentSettings?.[stage] || {}
           return [stage, { model: overrides.model ?? defaults.codexModel, reasoningEffort: overrides.reasoningEffort ?? defaults.codexReasoningEffort }]
         })),
@@ -2853,6 +2914,7 @@ function registerIpc() {
         ...(payload._creativeRequestId ? { creativeRequestId:payload._creativeRequestId } : {}),
         modelProfileId: payload.modelProfileId || '',
         planning_field: payload.modelProfileId || '',
+        reviewerProfileId: payload.reviewerProfileId || '',
         appModelName: payload.modelProfileName || '',
         targetLength: Math.max(0, Math.min(12000, Math.round(Number(payload.targetLength) || 0))),
         ...agentRunSettings(codexDefaults, payload, agentProvider),
@@ -2868,12 +2930,12 @@ function registerIpc() {
     const profile = settings.profiles.find(item => item.id === profileId && item.enabled)
     if (executionMode === 'app_model' && !profile) throw new Error('请先在模型设置中选择质量评审模型，或选择 Codex 独立审稿')
     const codex = loadCodexSettings()
-    const selectedAgentProvider = normalizeAgentProvider(codex.agentProvider)
+    const selectedAgentProvider = normalizeAgentProvider(requested.agentProvider ?? codex.agentProvider)
     const selectedAgentLabel = agentProviderLabel(selectedAgentProvider)
     const selectedAgentModel = agentProviderModel(codex, selectedAgentProvider)
     const reviewer = executionMode === 'codex'
       ? { executionMode, model: requested.model || selectedAgentModel, reasoningEffort: requested.reasoningEffort ?? agentProviderReasoningEffort(codex, selectedAgentProvider), fastMode: selectedAgentProvider === 'codex' && codex.fastMode,
-          authMethod: agentRunSettings(codex).codexAuthMethod, agentProvider: selectedAgentProvider,
+          authMethod: agentRunSettings(codex, {}, selectedAgentProvider).codexAuthMethod, agentProvider: selectedAgentProvider,
           label: `${selectedAgentLabel} · 独立上下文审稿（相同模型时并非跨模型评审）` }
       : { executionMode, profileId, model: profile.model, provider: profile.provider, settings: profile.settings,
           label: `${profile.name} · 独立上下文审稿` }
@@ -2971,7 +3033,10 @@ function registerIpc() {
     if (source.status === 'pending') throw new Error('当前生成任务仍在执行')
     if (source.task === 'rewrite') throw new Error('局部重写需要重新选择原文范围')
     if (!source.request?.task || !source.request?.projectId) throw new Error('旧生成记录缺少可重试任务快照')
-    return runGenerationTask(event, { ...source.request, taskId: payload.taskId }, { retryOfId: source.id })
+    const override = payload.modelProfileId
+    if (override && !taskAgentProfile(override)) throw new Error('重试执行器无效')
+    const originalAgent = isTaskAgent(source.model?.provider) ? 'agent:' + source.model.provider : ''
+    return runGenerationTask(event, { ...source.request, modelProfileId: override || originalAgent || source.request.modelProfileId, taskId: payload.taskId }, { retryOfId: source.id })
   })
   ipcMain.handle('generation:cancel', (_event, taskId) => modelGateway.cancel(String(taskId || '')))
   ipcMain.handle('quality:preflight', (_event, payload) => qualityPreflight(payload))

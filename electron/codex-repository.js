@@ -192,7 +192,7 @@ export function createCodexRepository(database, {
       fastMode: Boolean(row.fast_mode),
       adapterVersion: row.adapter_version,
       authMethod: row.auth_method,
-      agentProvider: ['qoder', 'claude', 'grok'].includes(row.agent_provider) ? row.agent_provider : 'codex',
+      agentProvider: ['qoder', 'claude', 'grok', 'antigravity'].includes(row.agent_provider) ? row.agent_provider : 'codex',
       qoderCliPath: row.qoder_cli_path || '',
       qoderModel: row.qoder_model || 'auto',
       claudeCliPath: row.claude_cli_path || '',
@@ -202,6 +202,9 @@ export function createCodexRepository(database, {
       grokCliPath: row.grok_cli_path || '',
       grokModel: row.grok_model || '',
       grokReasoningEffort: row.grok_reasoning_effort || '',
+      antigravityCliPath: row.antigravity_cli_path || '',
+      antigravityModel: row.antigravity_model || '',
+      antigravityReasoningEffort: row.antigravity_reasoning_effort || '',
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     } : null
@@ -216,7 +219,8 @@ export function createCodexRepository(database, {
       UPDATE agent_provider_settings SET enabled = ?, preferred_backend = ?, model = ?,
         reasoning_effort = ?, fast_mode = ?, auth_method = ?, agent_provider = ?, qoder_cli_path = ?, qoder_model = ?,
         claude_cli_path = ?, claude_model = ?, claude_auth_method = ?, claude_reasoning_effort = ?,
-        grok_cli_path = ?, grok_model = ?, grok_reasoning_effort = ?, updated_at = ? WHERE id = 'codex'
+        grok_cli_path = ?, grok_model = ?, grok_reasoning_effort = ?,
+        antigravity_cli_path = ?, antigravity_model = ?, antigravity_reasoning_effort = ?, updated_at = ? WHERE id = 'codex'
     `).run(
       input.enabled === undefined ? Number(current.enabled) : Number(Boolean(input.enabled)),
       input.preferredBackend || current.preferredBackend,
@@ -224,7 +228,7 @@ export function createCodexRepository(database, {
       input.reasoningEffort ?? current.reasoningEffort,
       input.fastMode === undefined ? Number(current.fastMode) : Number(Boolean(input.fastMode)),
       input.authMethod || current.authMethod,
-      input.agentProvider === undefined ? current.agentProvider : (['qoder', 'claude', 'grok'].includes(input.agentProvider) ? input.agentProvider : 'codex'),
+      input.agentProvider === undefined ? current.agentProvider : (['qoder', 'claude', 'grok', 'antigravity'].includes(input.agentProvider) ? input.agentProvider : 'codex'),
       input.qoderCliPath === undefined ? current.qoderCliPath : String(input.qoderCliPath || '').trim().slice(0, 4096),
       input.qoderModel === undefined ? current.qoderModel : String(input.qoderModel || 'auto').trim().slice(0, 256),
       input.claudeCliPath === undefined ? current.claudeCliPath : String(input.claudeCliPath || '').trim().slice(0, 4096),
@@ -234,6 +238,9 @@ export function createCodexRepository(database, {
       input.grokCliPath === undefined ? current.grokCliPath : String(input.grokCliPath || '').trim().slice(0, 4096),
       input.grokModel === undefined ? current.grokModel : String(input.grokModel || '').trim().slice(0, 256),
       input.grokReasoningEffort === undefined ? current.grokReasoningEffort : String(input.grokReasoningEffort || '').trim().slice(0, 64),
+      input.antigravityCliPath === undefined ? current.antigravityCliPath : String(input.antigravityCliPath || '').trim().slice(0, 4096),
+      input.antigravityModel === undefined ? current.antigravityModel : String(input.antigravityModel || '').trim().slice(0, 256),
+      input.antigravityReasoningEffort === undefined ? current.antigravityReasoningEffort : String(input.antigravityReasoningEffort || '').trim().slice(0, 64),
       updatedAt,
     )
     return getProviderSettings()
