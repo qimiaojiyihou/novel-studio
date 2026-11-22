@@ -93,6 +93,10 @@
         ]
       },
       {
+        "from": "scripts/library-client.mjs",
+        "to": "scripts/library-client.mjs"
+      },
+      {
         "from": "scripts/creative-client.mjs",
         "to": "scripts/creative-client.mjs"
       },

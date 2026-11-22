@@ -1001,7 +1001,7 @@ onMounted(async () => {
   closeRequestCleanup = appService.onCloseRequest(handleCloseRequest)
   runtimeInfoCleanup = appService.onRuntimeInfo((info) => { Object.assign(runtime, info) })
   creativeChangeCleanup = appService.onCreativeChange(event => {
-    if (event.projectId === project.id) externalChange.value = true
+    if (event.library || event.projectId === project.id) externalChange.value = true
   })
   window.addEventListener('beforeunload', handleBrowserBeforeUnload)
   try {
