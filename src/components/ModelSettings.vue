@@ -14,8 +14,10 @@
         <section class="settings-block">
           <div class="settings-block-heading"><h3>本书创作设置</h3></div>
           <label class="route-row"><span class="route-copy"><strong>默认执行方式</strong><small>用于故事设计、正文、改稿和参考分析</small></span>
-            <select aria-label="默认执行方式" :value="project.default_execution_mode" @change="$emit('project-mode', $event.target.value)">
-              <option value="codex">{{ agentName }} · 创作 Agent</option><option value="app_model">应用任务模型</option>
+            <select aria-label="默认执行方式" :value="project.default_execution_mode === 'app_model' ? 'app_model' : projectAgentOverride(project)" @change="$emit('project-mode', $event.target.value)">
+              <option value="">跟随全局（{{ projectAgents[globalAgent] || 'Codex' }}）</option>
+              <option v-for="(label, provider) in projectAgents" :key="provider" :value="provider">{{ label }} · 创作 Agent</option>
+              <option value="app_model">应用任务模型</option>
             </select>
           </label>
           <label class="route-row"><span class="route-copy"><strong>正文写作方式</strong></span>
@@ -320,6 +322,7 @@
 </template>
 
 <script setup>
+import { projectAgents, projectAgentOverride } from '../../electron/project-agent.js'
 import { isTaskAgent } from '../../electron/task-agent-profiles.js'
 import { showModelOverrides } from '../composables/model-controls.js'
 import { computed, reactive, ref, watch, onUnmounted, nextTick } from 'vue'
@@ -339,6 +342,7 @@ import {
 const props = defineProps({
   project: { type: Object, required: true },
   writingProfile: String,
+  globalAgent: String,
   visible: { type: Boolean, default: false },
   settings: { type: Object, required: true },
   saveState: { type: Object, default: () => ({ state: 'idle', message: '' }) },

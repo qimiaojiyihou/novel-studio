@@ -1,3 +1,4 @@
+import { projectAgents } from './project-agent.js'
 import { randomUUID } from 'node:crypto'
 import { emptyScenePlan, normalizeScenePlan, renderScenePlan } from './creative-quality.js'
 import { bindDefaultCreativePack } from './creative-pack.js'
@@ -246,11 +247,21 @@ export function createWorkspaceRepository(database, {
         }
         return [key, String(value ?? '').trim()]
       })
-    if (!entries.length) return projectById.get(projectId)
     const values = entries.map(([, value]) => value)
-    const assignments = entries.map(([key]) => `${key} = ?`).join(', ')
+    const assignments = entries.map(([key]) => `${key} = ?`)
+    if (Object.hasOwn(patch, 'agentProvider')) {
+      const provider = patch.agentProvider
+      if (provider === '') {
+        assignments.push("creative_preferences_json = json_remove(creative_preferences_json, '$.agentProvider')")
+      } else {
+        if (!Object.hasOwn(projectAgents, provider)) throw new Error('项目创作 Agent 不受支持')
+        assignments.push("creative_preferences_json = json_set(creative_preferences_json, '$.agentProvider', ?)")
+        values.push(provider)
+      }
+    }
+    if (!assignments.length) return mapProject(projectById.get(projectId))
     values.push(now(), projectId)
-    database.prepare(`UPDATE projects SET ${assignments}, updated_at = ? WHERE id = ?`).run(...values)
+    database.prepare(`UPDATE projects SET ${assignments.join(', ')}, updated_at = ? WHERE id = ?`).run(...values)
     return mapProject(projectById.get(projectId))
   }
 

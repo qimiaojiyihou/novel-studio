@@ -8,7 +8,7 @@
       </div>
       <div class="assistant-launch">
         <label v-if="showModelOverrides && !collaborativeSelected"><span>执行方式</span><select v-model="launch.executionMode"><option value="codex">{{ agentLabel }} · 创作 Agent</option><option value="app_model">应用模型路由</option></select></label>
-        <small v-if="showModelOverrides && !collaborativeSelected && launch.executionMode === 'codex'" class="assistant-launch-note">ACP Agent 提供方与模型在“模型与项目设置 → 创作 Agent”中选择，并在 AgentRun 启动时锁定。</small>
+        <small v-if="showModelOverrides && !collaborativeSelected && launch.executionMode === 'codex'" class="assistant-launch-note">提供方取自本书的默认执行方式，模型使用对应 Agent 的设置。</small>
         <label><span>工作流 · Creative Pack {{ creativePreferences?.version }}</span><select v-model="launch.workflowId"><option v-for="workflow in creativePreferences?.workflows || []" :key="workflow.id" :value="workflow.id">{{ workflow.name }}</option></select></label>
         <details v-if="creativePreferences?.upgrade"><summary>预览升级到 1.3.0</summary><p>新增精简流程；场景按需展开，章末默认约束事件，字数偏差保留候选。现有正文、长章节卡和已启动运行保持原样。</p><p>涉及任务：{{ creativePreferences.upgrade.changedTasks.join('、') }}</p><button type="button" @click="upgradePack">确认升级创作规则</button></details>
         <details v-if="collaborativeSelected" class="collaborative-routing"><summary>分阶段选择模型</summary>
@@ -126,7 +126,7 @@ import { grokChoices } from '../../electron/grok-config.js'
 import { isShortStory } from '../../electron/work-format.js'
 import { collaborativeAgentProvider, COLLABORATIVE_STAGES, COLLABORATIVE_WORKFLOW_ID, reviewedIssues } from '../../electron/collaborative-writing.js'
 const InlineManuscriptDiff = defineAsyncComponent(() => import('./InlineManuscriptDiff.vue'))
-const { agentLabel } = useCreativeAgent()
+const { provider, agentLabel } = useCreativeAgent()
 
 const props = defineProps({
   project: { type: Object, default: () => ({}) },
@@ -167,7 +167,7 @@ async function loadPreferences() {
     launch.executionMode = creativePreferences.value.executionMode
     launch.reviewerProfileId = launch.executionMode === 'codex' ? 'codex' : ''
     launch.workflowId = creativePreferences.value.workflows.some(item => item.id === 'chapter-compact') ? 'chapter-compact' : 'chapter-creation'
-    Object.assign(stageModels, Object.fromEntries(COLLABORATIVE_STAGES.map(stage => [stage.id, status.settings?.agentProvider === 'antigravity' ? 'antigravity' : 'codex'])), preferences.preferences?.collaborativeModels || {})
+    Object.assign(stageModels, Object.fromEntries(COLLABORATIVE_STAGES.map(stage => [stage.id, provider.value === 'antigravity' ? 'antigravity' : 'codex'])), preferences.preferences?.collaborativeModels || {})
     for (const stage of COLLABORATIVE_STAGES) Object.assign(stageAgentSettings[stage.id], stageDefaults(stage.id), preferences.preferences?.collaborativeAgentSettings?.[stage.id] || {})
   } catch (error) { message.text = error.message; message.state = 'error' }
 }
