@@ -1,3 +1,5 @@
+import { ensureAntigravityProject } from './antigravity-project.js'
+import { findWindowsAntigravity } from './antigravity-desktop.js'
 import { taskAgentProfile, isTaskAgent } from './task-agent-profiles.js'
 import { PROMPT_SNAPSHOT_SCHEMA_VERSION } from './prompt-templates.js'
 import { loadSceneForeshadows, createManuscriptRecall } from './scene-foreshadow.js'
@@ -328,7 +330,7 @@ async function prepareBookOperator(projectId, provider) {
     workspace: workspace.root,
     interfaceDirectory: path.join(app.getPath('userData'), 'creative-interface'),
   })
-  return { root: workspace.root, projectId: operator.projectId, operator: { projectId: operator.projectId, clientId: operator.clientId, taskGuide: operator.taskGuide, changedFiles: operator.changedFiles } }
+  return { root: workspace.root, title: project.title, projectId: operator.projectId, operator: { projectId: operator.projectId, clientId: operator.clientId, taskGuide: operator.taskGuide, changedFiles: operator.changedFiles } }
 }
 
 function repairMissingCodexBookWorkspaces() {
@@ -2845,18 +2847,27 @@ function registerIpc() {
   })
   ipcMain.handle('antigravity:open-project', async (_event, projectId) => {
     const workspace = await prepareBookOperator(String(projectId || ''), 'antigravity')
+    const desktopProject = ensureAntigravityProject(workspace)
     if (process.platform === 'darwin') {
       try {
         // Resolve the standalone client by bundle ID, including user installs and mounted apps.
         await promisify(execFile)('/usr/bin/open', ['-b', 'com.google.antigravity'])
-        return { ...workspace, openedInDesktop: true }
+        return { ...workspace, desktopProject, openedInDesktop: true }
       } catch (error) {
         if (!/kLSApplicationNotFoundErr|-10814|Unable to find application/i.test(error.stderr || error.message)) throw error
       }
     }
+    if (process.platform === 'win32') {
+      const exe = findWindowsAntigravity({ readShortcutLink: shortcut => shell.readShortcutLink(shortcut) })
+      if (exe) {
+        const launchError = await shell.openPath(exe)
+        if (launchError) throw new Error(`本书已绑定到 ${workspace.root}，启动 Antigravity 失败：${launchError}`)
+        return { ...workspace, desktopProject, openedInDesktop: true }
+      }
+    }
     const error = await shell.openPath(workspace.root)
     if (error) throw new Error(error)
-    return { ...workspace, openedInDesktop: false }
+    return { ...workspace, desktopProject, openedInDesktop: false }
   })
   ipcMain.handle('claude:open-project', async (_event, projectId) => {
     const project = listProjects().find(item => item.id === String(projectId || ''))
