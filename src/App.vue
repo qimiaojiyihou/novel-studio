@@ -65,6 +65,7 @@
               <button @click="openBookInCodex(item)">准备并打开 Codex 专属任务</button>
               <button @click="openBookInClaude(item)">打开 Claude Code 书籍目录</button>
               <button @click="openBookInGrok(item)">打开 Grok Build 书籍目录</button>
+              <button @click="openBookInAntigravity(item)">准备并打开 Antigravity 书籍项目</button>
               <button @click="exportBookFile(item)">{{ projectIsShortStory(item) ? '导出 Word 短故事' : '导出 Word 书籍' }}</button>
               <button @click="openProjectTransfer(item)">导入与导出</button>
               <button @click="askArchiveProject(item)">归档项目</button>
@@ -403,6 +404,7 @@
       @save-profile="saveModelProfile"
       @delete-profile="deleteModelProfile"
       @route-change="changeTaskRoute"
+      @agent-saved="refreshModelSettings"
     />
     <ApprovalDrawer :project-id="project.id" />
     <ChapterFinalization v-if="finalizationOpen" :project-id="project.id" :chapter-id="activeChapter.id" :settings="modelSettings" :default-mode="defaultExecutionMode" @close="finalizationOpen = false" @completed="reloadAfterFinalization" />
@@ -615,6 +617,7 @@
 </template>
 
 <script setup>
+import { isTaskAgent } from '../electron/task-agent-profiles.js'
 import { showModelOverrides } from './composables/model-controls.js'
 import { useInlineRunSelection } from './composables/useInlineRunSelection.js'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from 'vue'
@@ -963,6 +966,7 @@ function modelName(task) {
 function modelDetail(task) {
   const profile = selectedModel(task)
   if (!profile) return '当前使用内置 MockProvider'
+  if (isTaskAgent(profile.provider)) return profile.name + ' · 创作 Agent 设置'
   if (profile.provider === 'local') return profile.model ? `本地 · ${profile.model}` : '本地模型待接入'
   return profile.apiKeyConfigured ? `${profile.provider} · API Key 已配置` : `${profile.provider} · 待配置 API Key`
 }
@@ -1357,6 +1361,15 @@ async function openBookInGrok(item = project) {
   catch (error) { showToast(`打开 Grok Build 书籍目录失败：${error.message}`) }
 }
 
+async function openBookInAntigravity(item = project) {
+  projectActionId.value = ''; projectMenuOpen.value = false
+  try {
+    const result = await appService.openAntigravityProject(item.id)
+    showToast(result.openedInIde ? `已绑定《${item.title}》并在 Antigravity IDE 中打开` : `已绑定《${item.title}》并打开书籍目录，可在 Antigravity 中打开此目录`)
+  }
+  catch (error) { showToast(`打开 Antigravity 书籍目录失败：${error.message}`) }
+}
+
 async function openWorkDesignSync(item = project) {
   try {
     if (item.id && item.id !== project.id) await switchProject(item.id)
@@ -1599,7 +1612,7 @@ async function createNewChapter() {
   } finally {
     workspaceActionPending.value = false
   }
-  if (shouldGeneratePlan) await runGeneration('chapter_card')
+  if (shouldGeneratePlan) await runCreativeTask('chapter_card')
 }
 
 function openRenameChapter(chapter) {
@@ -2577,7 +2590,7 @@ async function presentRetriedGeneration(record, result) {
   }
 }
 
-async function retryGenerationRecord(record) {
+async function retryGenerationRecord(record, modelProfileId = '') {
   if (runningTask.value || retryingRecordId.value) return
   retryingRecordId.value = record.id
   runningTask.value = `retry:${record.task}`
@@ -2586,7 +2599,7 @@ async function retryGenerationRecord(record) {
   streamPreview.status = '正在按原任务参数重新生成…'
   streamPreview.content = ''
   streamPreview.gateway = runtime.mode === 'go-service' ? 'go-service' : 'embedded'
-  const generation = appService.retryGeneration(record.id, handleGenerationEvent)
+  const generation = appService.retryGeneration(record.id, handleGenerationEvent, modelProfileId)
   activeGeneration = generation
   try {
     const result = await generation.promise

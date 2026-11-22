@@ -1,17 +1,19 @@
 export function normalizeAgentProvider(value) {
-  return ['qoder', 'claude', 'grok'].includes(value) ? value : 'codex'
+  return ['qoder', 'claude', 'grok', 'antigravity'].includes(value) ? value : 'codex'
 }
 
 export function agentProviderLabel(value) {
-  return { codex: 'Codex', qoder: 'Qoder', claude: 'Claude Code', grok: 'Grok Build' }[normalizeAgentProvider(value)]
+  return { codex: 'Codex', qoder: 'Qoder', claude: 'Claude Code', grok: 'Grok Build', antigravity: 'Antigravity' }[normalizeAgentProvider(value)]
 }
 
 export function agentProviderModel(settings = {}, provider = settings.agentProvider) {
+  if (provider === 'antigravity') return settings.antigravityModel || ''
   if (provider === 'grok') return settings.grokModel || ''
   return provider === 'claude' ? settings.claudeModel || '' : provider === 'qoder' ? settings.qoderModel || 'auto' : settings.model || ''
 }
 
 export function agentProviderReasoningEffort(settings = {}, provider = settings.agentProvider) {
+  if (provider === 'antigravity') return settings.antigravityReasoningEffort || ''
   if (provider === 'grok') return settings.grokReasoningEffort || ''
   return provider === 'claude' ? settings.claudeReasoningEffort || '' : settings.reasoningEffort ?? 'high'
 }
@@ -22,18 +24,18 @@ export function agentProviderBackend(provider) {
 
 export function agentRunSettings(defaults, input = {}, provider = defaults.agentProvider) {
   provider = normalizeAgentProvider(provider)
-  const modelKey = { claude: 'claudeModel', qoder: 'qoderModel', grok: 'grokModel', codex: 'codexModel' }[provider]
-  const effortKey = { claude: 'claudeReasoningEffort', grok: 'grokReasoningEffort' }[provider] || 'codexReasoningEffort'
+  const modelKey = { claude: 'claudeModel', qoder: 'qoderModel', antigravity: 'antigravityModel', grok: 'grokModel', codex: 'codexModel' }[provider]
+  const effortKey = { claude: 'claudeReasoningEffort', antigravity: 'antigravityReasoningEffort', grok: 'grokReasoningEffort' }[provider] || 'codexReasoningEffort'
   return { agentProvider: provider, codexModel: input[modelKey] ?? agentProviderModel(defaults, provider),
     codexReasoningEffort: input[effortKey] ?? agentProviderReasoningEffort(defaults, provider),
     codexFastMode: provider === 'codex' && (input.codexFastMode ?? Boolean(defaults.fastMode)),
-    codexAuthMethod: provider === 'grok' ? 'cached_token' : provider === 'claude' ? defaults.claudeAuthMethod || 'cli' : input.codexAuthMethod ?? defaults.authMethod ?? 'chatgpt' }
+    codexAuthMethod: ['antigravity', 'grok'].includes(provider) ? 'cached_token' : provider === 'claude' ? defaults.claudeAuthMethod || 'cli' : input.codexAuthMethod ?? defaults.authMethod ?? 'chatgpt' }
 }
 
 export class AgentGatewayRouter {
-  constructor({ repository, codex, qoder, claude, grok }) {
+  constructor({ repository, codex, qoder, claude, grok, antigravity }) {
     this.repository = repository
-    this.gateways = { codex, qoder, claude, grok }
+    this.gateways = { codex, qoder, claude, grok, antigravity }
   }
 
   gateway(provider) {

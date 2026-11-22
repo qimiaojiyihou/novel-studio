@@ -285,6 +285,7 @@ export const appService = {
   },
   openClaudeProject(projectId) { return electronApi.openClaudeProject(projectId) },
   openGrokProject(projectId) { return electronApi.openGrokProject(projectId) },
+  openAntigravityProject(projectId) { return electronApi.openAntigravityProject(projectId) },
   getWorkDesignSync(projectId) { return electronApi.getWorkDesignSync(projectId) },
   bindWorkDesignSync(payload) { return electronApi.bindWorkDesignSync(payload) },
   getWorkDesignPrompt(payload) { return electronApi.getWorkDesignPrompt(payload) },
@@ -414,12 +415,12 @@ export const appService = {
   onBenchmarkEvent(callback) {
     return electronApi.onBenchmarkEvent(callback)
   },
-  retryGeneration(recordId, onEvent = () => {}) {
+  retryGeneration(recordId, onEvent = () => {}, modelProfileId = '') {
     const taskId = globalThis.crypto?.randomUUID?.() || `task-${Date.now()}-${Math.random().toString(16).slice(2)}`
     const unsubscribe = electronApi.onGenerationEvent((event) => {
       if (event?.taskId === taskId) onEvent(event)
     })
-    const promise = electronApi.retryGeneration({ recordId, taskId })
+    const promise = electronApi.retryGeneration({ recordId, taskId, modelProfileId })
       .finally(unsubscribe)
     return {
       taskId,

@@ -1,3 +1,5 @@
+import { taskAgentProfiles, taskAgentProfile, isTaskAgent } from './task-agent-profiles.js'
+import { agentRunSettings } from './agent-gateway-router.js'
 import { app, safeStorage } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -232,6 +234,9 @@ function seedModelProfiles() {
   `).run(timestamp())
 
   const createdAt = timestamp()
+  const agentProfile = database.prepare(`INSERT OR IGNORE INTO model_profiles
+    (id, provider, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`)
+  for (const { id, provider, name } of taskAgentProfiles) agentProfile.run(id, provider, name, createdAt, createdAt)
   const insert = database.prepare('INSERT OR IGNORE INTO task_routes (task, model_profile_id, updated_at) VALUES (?, ?, ?)')
   insert.run('chapter', 'local-default', createdAt)
   insert.run('planning_field', 'deepseek-default', createdAt)
@@ -625,6 +630,12 @@ export function loadModelSettings() {
     enabled: Boolean(profile.enabled),
     apiKeyConfigured: Boolean(profile.apiKeyConfigured),
   }))
+  const defaults = loadCodexSettings()
+  for (const profile of profiles.filter(p => taskAgentProfile(p.id))) {
+    const settings = agentRunSettings(defaults, {}, profile.provider)
+    profile.model = settings.codexModel
+    profile.settings = { reasoningEffort: settings.codexReasoningEffort, fastMode: settings.codexFastMode, authMethod: settings.codexAuthMethod }
+  }
   const routes = Object.fromEntries(database.prepare(`
     SELECT task, model_profile_id AS modelProfileId FROM task_routes
   `).all().map((route) => [route.task, route.modelProfileId]))
@@ -633,6 +644,7 @@ export function loadModelSettings() {
 
 export function saveModelProfile(profile = {}) {
   openDatabase()
+  if (taskAgentProfile(profile.id) || isTaskAgent(profile.provider)) throw new Error('请在创作 Agent 设置中配置此执行器')
   const id = profile.id || 'profile-' + Date.now()
   const existing = database.prepare('SELECT * FROM model_profiles WHERE id = ?').get(id)
   const createdAt = existing?.created_at || timestamp()
@@ -678,6 +690,7 @@ export function saveModelProfile(profile = {}) {
 }
 
 export function deleteModelProfile(id) {
+  if (taskAgentProfile(id)) throw new Error('内置创作执行器由 Agent 设置管理')
   openDatabase()
   const route = database.prepare('SELECT task FROM task_routes WHERE model_profile_id = ? LIMIT 1').get(id)
   if (route) throw new Error('模型仍被任务路由使用，请先切换任务路由')
@@ -707,7 +720,19 @@ export function loadCodexSettings() {
 }
 
 export function saveCodexSettings(input) {
-  return codexStore().updateProviderSettings(input)
+  if (input.applyToTaskRoutes !== true) return codexStore().updateProviderSettings(input)
+  if (!isTaskAgent(input.agentProvider)) throw new Error('请选择 Codex 或 Antigravity')
+  const db = openDatabase()
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const saved = codexStore().updateProviderSettings(input)
+    db.prepare('UPDATE task_routes SET model_profile_id = ?, updated_at = ?').run('agent:' + saved.agentProvider, timestamp())
+    db.exec('COMMIT')
+    return saved
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
 }
 
 export function createAgentRun(input) {

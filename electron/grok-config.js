@@ -3,8 +3,8 @@ export function grokConfigValue(value) {
 }
 
 export function grokConfigOptions(options = []) {
-  return options.filter(o => ['model', 'reasoning_effort'].includes(o.id)).map(o => ({
-    id: o.id, name: o.name || o.id, type: 'select', currentValue: grokConfigValue(o.currentValue),
+  return options.filter(o => ['model', 'reasoning_effort', 'thought_level'].includes(o.id)).map(o => ({
+    wireId: o.wireId || o.id, id: o.id === 'thought_level' ? 'reasoning_effort' : o.id, name: o.name || o.id, type: 'select', currentValue: grokConfigValue(o.currentValue),
     options: (o.options || []).flatMap(item => item.options || [item]).map(item => ({
       value: grokConfigValue(item.value), name: item.name || grokConfigValue(item.value),
     })),

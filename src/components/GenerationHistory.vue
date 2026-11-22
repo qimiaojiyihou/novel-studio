@@ -8,6 +8,9 @@
           <p>每次生成的模型、提示词版本、重试次数与结果都留在这里。再次生成会基于当前已确认内容产生新候选。</p>
         </div>
         <div class="history-head-actions">
+          <label>再次生成使用
+            <select v-model="retryProfile"><option value="">原任务模型</option><option v-for="profile in taskAgentProfiles" :key="profile.id" :value="profile.id">{{ profile.name }}</option></select>
+          </label>
           <button class="history-refresh" :disabled="loading" @click="$emit('refresh')">{{ loading ? '读取中…' : '刷新' }}</button>
           <button class="history-close" title="关闭" @click="$emit('close')">×</button>
         </div>
@@ -71,7 +74,7 @@
             <button
               :disabled="!canRetry(record) || retryingId === record.id"
               :title="retryTitle(record)"
-              @click="$emit('retry', record)"
+              @click="$emit('retry', record, retryProfile)"
             >{{ retryingId === record.id ? '生成中…' : '再次生成' }}</button>
           </div>
         </article>
@@ -82,6 +85,8 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { taskAgentProfiles } from '../../electron/task-agent-profiles.js'
+const retryProfile = ref('')
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -157,7 +162,7 @@ function eventSummary(events) {
 }
 
 function canRetry(record) {
-  return !record.promptSnapshot?.sceneCount && record.status !== 'pending' && record.task !== 'rewrite' && Boolean(record.request?.task && record.request?.projectId)
+  return !record.promptSnapshot?.sceneCount && !record.promptSnapshot?.scene && record.status !== 'pending' && record.task !== 'rewrite' && Boolean(record.request?.task && record.request?.projectId)
 }
 
 function retryTitle(record) {

@@ -21,6 +21,11 @@ export function collaborativeWorkflow() {
   ] }
 }
 
+export function collaborativeAgentProvider(id) {
+  if (id === 'grok-build') return 'grok'
+  return id === 'codex' || id === 'antigravity' ? id : ''
+}
+
 export function collaborativeStage(run, step) {
   if (run.workflowId !== COLLABORATIVE_WORKFLOW_ID) return ''
   return ({ 'chapter-card': 'planning', 'scene-plan': 'planning', 'chapter-draft': 'writing',
@@ -33,7 +38,7 @@ export function lockCollaborativeModels(database, modelRoutes = {}) {
     const id = String(modelRoutes.stageModels?.[stage.id] || '')
     if (!id) throw new Error(`请为${stage.label}环节选择模型`)
     stageModels[stage.id] = id
-    if (['codex', 'grok-build'].includes(id)) {
+    if (collaborativeAgentProvider(id)) {
       const settings = modelRoutes.stageAgentSettings?.[stage.id] || {}
       stageAgentSettings[stage.id] = { model: String(settings.model || '').trim().slice(0, 256),
         reasoningEffort: String(settings.reasoningEffort || '').trim().slice(0, 64) }
@@ -52,14 +57,14 @@ export function collaborativeExecution(run, step) {
   const stage = collaborativeStage(run, step)
   if (!stage) return run
   const profileId = run.modelRoutes.stageModels[stage]
-  const isAgent = ['codex', 'grok-build'].includes(profileId)
+  const isAgent = collaborativeAgentProvider(profileId)
   const agentSettings = run.modelRoutes.stageAgentSettings?.[stage]
   return { ...run, executionMode: isAgent ? 'codex' : 'app_model', modelRoutes: {
     ...run.modelRoutes, activeStage: stage, modelProfileId: isAgent ? '' : profileId,
     reviewerProfileId: stage === 'review' ? profileId : run.modelRoutes.reviewerProfileId,
-    ...(isAgent ? { agentProvider: profileId === 'grok-build' ? 'grok' : 'codex',
+    ...(isAgent ? { agentProvider: isAgent,
       ...(agentSettings ? { codexModel: agentSettings.model, codexReasoningEffort: agentSettings.reasoningEffort } : {}),
-      codexFastMode: false, codexAuthMethod: profileId === 'grok-build' ? 'cached_token' : run.modelRoutes.codexAuthMethod } : {}),
+      codexFastMode: false, codexAuthMethod: isAgent !== 'codex' ? 'cached_token' : run.modelRoutes.codexAuthMethod } : {}),
   } }
 }
 

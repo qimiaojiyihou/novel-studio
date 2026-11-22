@@ -1,3 +1,4 @@
+import { isTaskAgent } from './task-agent-profiles.js'
 import { generateMock } from './mock-provider.js'
 import {
   normalizeRequestConfig,
@@ -153,7 +154,7 @@ function normalizedModel(modelProfile) {
     profileId: modelProfile?.id || 'mock-provider',
     provider: modelProfile?.provider || 'mock',
     name: modelProfile?.name || 'MockProvider',
-    model: modelProfile?.model || 'mock-v0.1',
+    model: modelProfile?.model || (isTaskAgent(modelProfile?.provider) ? '' : 'mock-v0.1'),
   }
 }
 
@@ -246,8 +247,9 @@ export class GenerationCancelledError extends Error {
 export function prepareModelTask(input) {
   const { task, modelProfile, apiKey } = input
   const provider = modelProfile?.provider || 'mock'
-  const needsKey = provider !== 'local' && provider !== 'mock'
-  const missingConfiguration = !modelProfile?.baseUrl || !modelProfile?.model || (needsKey && !apiKey)
+  const nativeAgent = isTaskAgent(provider)
+  const needsKey = !nativeAgent && provider !== 'local' && provider !== 'mock'
+  const missingConfiguration = !nativeAgent && (!modelProfile?.baseUrl || !modelProfile?.model || (needsKey && !apiKey))
   if (provider === 'grok' && missingConfiguration) throw new Error('Grok 配置尚未完成，请填写 xAI API Key、Base URL 和模型名称')
   if (task === 'connection_test' && missingConfiguration) {
     if (!modelProfile?.baseUrl) throw new Error('请先填写模型 Base URL')
