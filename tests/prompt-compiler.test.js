@@ -390,3 +390,19 @@ test('continuity audit compares confirmed context against manuscript with dual s
   assert.match(compiled.messages[1].content, /必须同时覆盖两侧/)
   assert.match(compiled.messages[0].content, /来源类型和位置缺一不可/)
 })
+
+test('whole-chapter rewrite frees scene execution and protects only explicit wording', () => {
+  const input = { ...baseInput, intent: 'rewrite', sourceText: '旧场的对白。', protectedPassages: ['票根还热着。'] }
+  const prompt = compilePrompt(input).messages.map(message => message.content).join('\n')
+  assert.match(prompt, /动作、对白、笑点.*重新设计/)
+  assert.match(prompt, /作者已保护的原文：票根还热着。/)
+  assert.match(prompt, /章末事件与结束状态：门后传来自己的声音/)
+  assert.doesNotMatch(prompt, /逐字硬停止句|只重建本次要求/)
+  const legacy = compilePrompt({ ...input, promptContext: { template: {
+    ...input.promptContext.template, kind: 'built_in', content: { request: '保留旧稿的每句对白。' },
+  } } })
+  assert.doesNotMatch(legacy.messages[1].content, /保留旧稿的每句对白/)
+  const exact = compilePrompt({ ...input, protectedPassages: [], boundaryMode: 'exact' }).messages[1].content
+  assert.match(exact, /末句逐字匹配/)
+  assert.doesNotMatch(exact, /作者已保护的原文：/)
+})

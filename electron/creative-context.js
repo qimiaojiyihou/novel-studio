@@ -300,7 +300,9 @@ export function buildCreativeContext(db, input = {}) {
   for (const item of knowledge.filter(item => item.kind !== 'fact' && score(item.title + JSON.stringify(item.content), query) > 0)) {
     add(`knowledge_item:${item.id}:content`, '相关知识 / 伏笔', knowledgeValue(item))
   }
-  const passages = db.prepare('SELECT id, chapter_no, manuscript FROM chapters WHERE project_id = ? AND chapter_no <= ?').all(project.id, chapterNo)
+  // Whole-chapter rewrites already carry the full source in the task message.
+  const lastRecallChapter = input.task === 'chapter' && input.intent === 'rewrite' ? chapterNo - 1 : chapterNo
+  const passages = db.prepare('SELECT id, chapter_no, manuscript FROM chapters WHERE project_id = ? AND chapter_no <= ?').all(project.id, lastRecallChapter)
     .flatMap(item => String(item.manuscript).split(/\n\s*\n/).map((text, index) => ({ id: item.id, index, text, rank: score(text, query) })))
     .filter(item => item.text && item.rank > 0).sort((a, b) => b.rank - a.rank).slice(0, 12)
   for (const passage of passages) add(`chapter:${passage.id}:paragraph-${passage.index}`, '相关正文证据（按段落召回）', passage.text)

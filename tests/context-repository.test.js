@@ -416,3 +416,19 @@ test('uncarded prose recall requires multiple nearby scene terms and only return
   assert.equal(createManuscriptRecall(new Map([[1, clue]]))(scene, []), null)
   assert.equal(createManuscriptRecall(new Map([[1, '竹匣' + '。'.repeat(200) + '铜扣']]))(scene, []), null)
 })
+
+test('whole-chapter rewrite recalls earlier chapters only and keeps the full source in the compiled task', () => {
+  const { database, repository } = setup()
+  try {
+    const chapter = database.prepare("SELECT * FROM chapters WHERE id='chapter-5'").get()
+    const input = { projectId: 'project-1', chapterId: chapter.id, chapter, task: 'chapter', intent: 'rewrite', instruction: '蓝色钥匙 外套里的钥匙', creativePackVersion: '1.3.0' }
+    const ctx = repository.buildGenerationContext(input)
+    assert.ok(ctx.sources.some(s => s.targetKey.startsWith('chapter:chapter-1:paragraph-')))
+    assert.ok(!ctx.sources.some(s => s.targetKey.startsWith('chapter:chapter-5:paragraph-')))
+    assert.ok(!ctx.text.includes(chapter.manuscript))
+    const compiled = compilePrompt({ ...input, project: { id: 'project-1', title:'测试' }, longContext: ctx })
+    assert.equal(JSON.stringify(compiled.messages).split(chapter.manuscript).length - 1, 1)
+    assert.ok(repository.buildGenerationContext({ ...input, intent: 'continue' }).sources.some(s => s.targetKey.startsWith('chapter:chapter-5:paragraph-')))
+    assert.ok(!repository.buildGenerationContext({ ...input, creativePackVersion: '1.2.0' }).text.includes(chapter.manuscript))
+  } finally { database.close() }
+})

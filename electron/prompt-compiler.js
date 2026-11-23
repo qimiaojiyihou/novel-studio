@@ -119,12 +119,14 @@ function chapterStopContract(input) {
     input.chapter?.card?.ending ? `本篇约定的结局：${input.chapter.card.ending}` : '让本篇核心冲突与人物选择获得落点，不为下一章预留连载断点。',
     '全文场景服务于这一篇的完整变化。已有场景、已确认事实、作者指定停止点和本次要求仍然有效；只返回所请求的正文，不输出规划解释。',
   ].join('\n')
-  if (modernCreativeRules(input)) {
+  if (modernCreativeRules(input) || (input.task === 'chapter' && input.intent === 'rewrite')) {
     const ending = String(input.chapter?.card?.ending || '').trim()
+    const lastScene = input.chapter?.scenePlan?.scenes?.at(-1)
+    const endState = lastScene?.exitState || lastScene?.actionBeats?.at(-1)
     const mode = input.boundaryMode || input.chapter?.card?.boundaryMode || 'semantic'
     return [
       '【章节边界：与表达方法分开】',
-      ending ? `章末事件与结束状态：${ending}` : '尚未指定章末事件；围绕本章变化自然收束。',
+      ending || endState ? `章末事件与结束状态：${ending || endState}` : '尚未指定章末事件；围绕本章变化自然收束。',
       mode === 'exact' && ending ? `作者指定的最后原句：${ending}。本次为 exact 模式，末句逐字匹配。` : 'semantic 模式：实现约定的事件和结束状态即可；措辞、句式、最后一段的呼吸由小说现场决定，不复制章节卡原句。',
       '已确认事实和人物知情范围是约束；规划术语、检查过程和“本章停在/下一章必须”等指令不属于正文。不要为证明合规而写解释段。',
     ].join('\n')
@@ -283,7 +285,9 @@ function taskDetails(task, input) {
     ].filter(Boolean).join('\n')
     if (intent === 'rewrite') return [
       '正文模式：整章重写。',
-      '返回完整的新章节候选，保留已确认事实和章节结尾合同。先保留原章中真正有辨识度、符合人物声音的句子，只重建本次要求涉及或存在明确叙事病灶的段落；不要为了统一表面文风把全章磨成同一种句长和段落结构。',
+      '按现有场序返回完整的新章节候选。原稿用于核对关键事实、人物关系与知情范围、章末事件和结束状态。逐字保留的范围仅限作者明确指定的原句（包括本次要求和已保护原文）。',
+      ...(input.protectedPassages || []).map(text => `作者已保护的原文：${text}`),
+      '从各场人物此刻的目的和处境重新搭建现场。动作、对白、笑点、信息揭示的时机和段落节奏均可重新设计，即使原场通顺也可以整场另写。',
       `待重写原章：${input.sourceText || input.chapter?.manuscript || ''}`,
       stopContract,
     ].join('\n')
@@ -307,9 +311,15 @@ function uniqueParts(parts) {
   return [...new Set(parts.map((part) => String(part || '').trim()).filter(Boolean))]
 }
 
-export function normalizedTemplate(task, promptContext) {
-  const fallback = builtInPromptTemplate(task)
-  const candidate = promptContext?.template
+export function normalizedTemplate(task, promptContext, intent) {
+  const builtin = builtInPromptTemplate(task)
+  const wholeRewrite = task === 'chapter' && intent === 'rewrite'
+  const fallback = wholeRewrite ? { ...builtin, content: {
+    system: CORE_SYSTEM_RULES,
+    request: '按本章人物处境和场景计划重写完整一章，只返回候选正文。',
+    outputContract: builtin.content.outputContract,
+  } } : builtin
+  const candidate = wholeRewrite && promptContext?.template?.kind === 'built_in' ? null : promptContext?.template
   const pack = promptContext?.creativePack
   const packPrompt = pack?.prompt
   const custom = candidate?.kind === 'user' && candidate?.content && candidate.task === task ? candidate : null
@@ -342,7 +352,7 @@ function snapshotExecution(input, template) {
   return {
     compilerVersion: 'creative-compiler-7',
     effectiveTemplate: structuredClone(template.content),
-    boundaryMode: input.boundaryMode || input.chapter?.card?.boundaryMode || (modernCreativeRules(input) ? 'semantic' : 'exact'),
+    boundaryMode: input.boundaryMode || input.chapter?.card?.boundaryMode || (modernCreativeRules(input) || (input.task === 'chapter' && input.intent === 'rewrite') ? 'semantic' : 'exact'),
     contextSources: input.longContext?.sources || [],
     modificationScope: input.modificationScope || null,
     reviewerLineage: input.reviewerLineage || null,
@@ -391,7 +401,7 @@ export function compilePrompt(input = {}) {
       contextSources: [], contextDiagnostics: null,
     } }
   }
-  const template = normalizedTemplate(task, input.promptContext)
+  const template = normalizedTemplate(task, input.promptContext, input.intent)
   const promptProfile = task === 'planning_field'
     ? (input.promptProfile || planningPromptProfile(input.planning || {}))
     : ''
@@ -538,6 +548,7 @@ export function compilePrompt(input = {}) {
     shortStoryGuidance(input.project),
     template.content.outputContract,
     CORE_SYSTEM_RULES,
+    task === 'chapter' && input.intent === 'rewrite' && '整章重写时，遵守场景计划指守住场序、关键事实和章界。具体演法由你重新设计。文风模板中保护表达的要求指新稿的声音，只有作者点名的原句需要沿用。',
     input.protectedOutputContract || PROTECTED_OUTPUT_CONTRACTS[task],
   ]).join('\n')
   const messages = [
