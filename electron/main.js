@@ -545,6 +545,13 @@ function inlinePlanningInput({ step, workspace, planningCenter, chapter }) {
   return undefined
 }
 
+function rewriteProtectedPassages(task, intent, projectId, chapter) {
+  if (task !== 'chapter' || intent !== 'rewrite' || !chapter?.id) return []
+  const digest = createHash('sha256').update(chapter.manuscript || '').digest('hex')
+  return createAuthoringRepository(openDatabase()).protections({ projectId, chapterId: chapter.id })
+    .filter(range => range.source_digest === digest).map(range => range.text)
+}
+
 async function prepareCodexPrompt({ run, step, extra = {} }) {
   const inlineAction = run.workflowId === 'inline-action' ? step.input || {} : null
   const referenceAnalysis = isReferenceDraftTarget(inlineAction?.target)
@@ -705,6 +712,7 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
   qualityRepairInstruction, zhuqueRepair?.instruction, lengthInstruction, repairInstruction].filter(Boolean)
   const promptInput = {
     task: step.task,
+    protectedPassages: rewriteProtectedPassages(step.task, intent, run.projectId, chapter),
     localRevision,
     sceneInstruction: inlineRevision?.instruction || inlineAction?.instruction || step.input?.instruction || '',
     intent,
@@ -1712,6 +1720,7 @@ async function runGenerationTask(event, payload = {}, { retryOfId = '', benchmar
   } : longContext
   const generationInput = {
     ...payload,
+    protectedPassages: rewriteProtectedPassages(payload.task, intent, workspace.project.id, chapter),
     instruction: [payload.instruction, zhuqueRepair?.instruction].filter(Boolean).join('\n'),
     repairIssues: zhuqueRepair?.issues || payload.repairIssues,
     chapterStateMode: frozenRun?.modelRoutes?.chapterStateMode,
@@ -2297,6 +2306,7 @@ function compilePromptPreview(payload = {}) {
   })
   return compilePrompt({
     ...payload,
+    protectedPassages: rewriteProtectedPassages(payload.task || 'chapter', payload.intent, workspace.project.id, chapter),
     project: workspace.project,
     chapter,
     planningCenter,

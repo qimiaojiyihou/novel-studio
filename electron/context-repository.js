@@ -380,7 +380,7 @@ export function createContextRepository(database, { now = () => new Date().toISO
       `当前章节：第 ${chapter.chapter_no} 章《${chapter.title}》`,
       `章节卡：${JSON.stringify(card)}`,
       `场景计划：${chapter.scene_plan || '暂无'}`,
-      cleanText(chapter.manuscript) ? budget === null ? `当前正文：${chapter.manuscript}`
+      !(input.task === 'chapter' && input.intent === 'rewrite') && cleanText(chapter.manuscript) ? budget === null ? `当前正文：${chapter.manuscript}`
         : `当前正文尾部：${excerpt(chapter.manuscript, Math.min(5000, Math.floor(budget * 0.18)))}` : '',
     ].filter(Boolean).join('\n'))
     append('已确认故事规划', planningExcerpt)
