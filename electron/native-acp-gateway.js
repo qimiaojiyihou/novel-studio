@@ -12,8 +12,12 @@ export function inspectNativeRuntime(provider, { configuredPath = '', env = proc
   const home = env.HOME || env.USERPROFILE || os.homedir()
   const expand = p => p.startsWith('~/') ? path.join(home, p.slice(2)) : p
   const names = provider === 'antigravity' ? [platform === 'win32' ? 'agy.exe' : 'agy'] : platform === 'win32' ? ['grok.exe', 'grok.cmd', 'grok'] : ['grok']
-  const directories = [path.join(home, provider === 'antigravity' ? '.gemini' : '.grok', 'bin'), path.join(home, '.local', 'bin'),
-    '/opt/homebrew/bin', '/usr/local/bin', ...(env.PATH || '').split(path.delimiter)]
+  const localAppData = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')
+  const directories = [
+    ...(provider === 'antigravity' && platform === 'win32' ? [path.join(localAppData, 'agy', 'bin')] : []),
+    path.join(home, provider === 'antigravity' ? '.gemini' : '.grok', 'bin'), path.join(home, '.local', 'bin'),
+    '/opt/homebrew/bin', '/usr/local/bin', ...(env.PATH || '').split(platform === 'win32' ? ';' : ':'),
+  ]
   const candidates = configuredPath ? [expand(configuredPath)] : directories.filter(Boolean).flatMap(dir => names.map(name => path.join(dir, name)))
   const executablePath = candidates.find(file => {
     try { if (!fs.statSync(file).isFile()) return false; fs.accessSync(file, platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK); return true } catch { return false }
@@ -57,7 +61,9 @@ export class NativeAcpGateway extends CodexAgentGateway {
   async _startAdapter() {
     const runtime = this._runtimeSnapshot()
     this.runtime = runtime
-    if (!runtime.available) throw Object.assign(new Error(`未找到 ${this.agentName} CLI，请安装官方 CLI 或在设置中填写路径`), { codexPhase: 'adapter_start' })
+    if (!runtime.available) throw Object.assign(new Error(this.agentId === 'antigravity'
+      ? '未找到 Antigravity CLI（agy）。请先安装独立的官方 CLI；Windows 默认目录为 %LOCALAPPDATA%/agy/bin，也可在设置中填写 agy.exe 完整路径。'
+      : `未找到 ${this.agentName} CLI，请安装官方 CLI 或在设置中填写路径`), { codexPhase: 'adapter_start' })
     const handlers = { sessionUpdate: p => this._handleSessionUpdate(p), requestPermission: p => this._handlePermissionRequest(p),
       readTextFile: p => this._readTextFile(p), writeTextFile: p => this._writeTextFile(p) }
     try {
