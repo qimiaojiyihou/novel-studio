@@ -38,3 +38,7 @@ node scripts/library-client.mjs zhuque:result --input chapter.json
 书籍助手对应 `references.import`、`zhuque.detect`、`zhuque.get`。专用上传路由为 `POST /v1/book-import`，使用原有单书凭据和请求信封，只接收 references.import。文件内容为 base64，请求体上限 16 MiB，解码后的单文件上限 10 MiB。TXT、Markdown 和 DOCX 沿用桌面解析器。导入报告含 added、skipped；有分析但模型调用失败时查看 analysisError。
 
 送检时使用应用已配置的朱雀密钥和目标章节的已保存正文。读取返回最近一次检测的比例、分段文本和标签、检测时间、正文摘要及 stale；从未检测时返回 null。修改正文后，先前结果标记为 stale，读取操作本身不会消费检测额度。
+
+## 书籍模型与任务路由
+
+书籍助手用 `book.read` 调用 `models:book-load` 读取当前书的有效模型、独立审稿和所有任务槽位，用 `models:book-options` 查询本机 Agent 的模型及推理强度，用 `book.edit` 调用 `models:book-save` 更新。全库工具支持同名操作，输入中显式提供 projectId。详见书籍助手 references/workflows.md 中的“本书模型与任务路由”。已有全局模型设置仍可通过全库工具管理。

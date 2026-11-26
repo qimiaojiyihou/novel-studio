@@ -399,7 +399,7 @@
       :writing-profile="chapterPromptProfile"
       @writing-profile="setChapterPromptProfile"
       @project-mode="changeProjectMode"
-      :settings="modelSettings"
+      :settings="globalModelSettings"
       :save-state="modelProfileSaveState"
       @close="settingsOpen = false"
       @save-profile="saveModelProfile"
@@ -644,6 +644,7 @@ import QualityCenter from './components/QualityCenter.vue'
 import { composeGenerationCandidate } from './utils/generation-intents.js'
 import { isReferenceDraftTarget } from '../electron/inline-creative.js'
 import { creativeRoutePresentation, draftDigest, projectExecutionMode } from './utils/inline-creative.js'
+import { effectiveModelSettings } from '../electron/book-model-routing.js'
 import { projectAgentProvider } from '../electron/project-agent.js'
 import { creativeAgentLabel } from './utils/agent-provider.js'
 import { formatManuscript, MANUSCRIPT_FORMAT_OPTIONS } from './utils/manuscript-formatting.js'
@@ -784,7 +785,7 @@ async function runZhuqueRepair({ mode, digest }) {
     runningTask.value = 'zhuque-repair'
     const result = await executeGeneration({
       task: 'chapter', intent: 'repair', projectId: target.projectId, chapterId: target.chapterId,
-      zhuqueDigest: digest, instruction: instruction.value, modelProfileId: modelSettings.routes.chapter,
+      zhuqueDigest: digest, instruction: instruction.value, modelProfileId: modelSettings.value.routes.chapter,
     })
     if (!String(result.manuscript || '').trim()) throw new Error('模型未返回完整章节候选')
     Object.assign(candidate, {
@@ -877,7 +878,8 @@ function setChapterPromptProfile(value) {
 }
 const isShortStory = computed(() => projectIsShortStory(project))
 const cardLabel = computed(() => isShortStory.value ? '故事卡' : '章节卡')
-const modelSettings = reactive({ profiles: [], routes: {} })
+const globalModelSettings = reactive({ profiles: [], routes: {} })
+const modelSettings = computed(() => effectiveModelSettings(project, globalModelSettings))
 const modelProfileSaveState = reactive({ state: 'idle', message: '' })
 let autosaveTimer = null
 let savePromise = null
@@ -960,8 +962,8 @@ function countChineseText(value) { return countChinese(value) }
 function taskIsRunning() { return Boolean(runningTask.value) }
 function isTaskRunning(task) { return runningTask.value === task }
 function selectedModel(task) {
-  const profileId = modelSettings.routes[task]
-  return modelSettings.profiles.find((profile) => profile.id === profileId)
+  const profileId = modelSettings.value.routes[task]
+  return modelSettings.value.profiles.find((profile) => profile.id === profileId)
 }
 function modelName(task) {
   return selectedModel(task)?.name || 'MockProvider'
@@ -1010,8 +1012,8 @@ onMounted(async () => {
     const info = await appService.getRuntimeInfo()
     Object.assign(runtime, info)
     const loadedModels = await appService.loadModelSettings()
-    modelSettings.profiles = loadedModels.profiles
-    modelSettings.routes = loadedModels.routes
+    globalModelSettings.profiles = loadedModels.profiles
+    globalModelSettings.routes = loadedModels.routes
     workspaceReady.value = true
     await restoreInlineRun()
   } catch (error) {
@@ -1505,7 +1507,7 @@ async function requestProjectDraft(fieldKey, fieldLabel, executionMode = default
     const generation = appService.startGeneration({
       task: 'planning_field', projectId: project.id, instruction: instructionText,
       projectDraftContext: draftContext,
-      modelProfileId: modelSettings.routes.planning_field,
+      modelProfileId: modelSettings.value.routes.planning_field,
       planning: {
         sectionLabel: '项目信息', targetLabel: project.title, targetType: 'renderer_draft', targetId: project.id,
         fieldKey, fieldLabel, currentValue: editProjectDraft[fieldKey], nearbyContext: JSON.stringify(editProjectDraft),
@@ -1804,7 +1806,7 @@ async function generateChapterTitle(mode = defaultExecutionMode.value) {
         task: 'planning_field',
         intent: 'draft',
         executionMode: mode === 'app_model' ? 'app_model' : 'codex',
-        modelProfileId: mode === 'app_model' ? modelSettings.routes?.planning_field || '' : '',
+        modelProfileId: mode === 'app_model' ? modelSettings.value.routes?.planning_field || '' : '',
         modelProfileName: mode === 'app_model' ? modelName('planning_field') : '',
         target: {
           kind: 'chapter_field',
@@ -2157,7 +2159,7 @@ async function runGeneration(task) {
       projectId: project.id,
       chapterId: activeChapter.value.id,
       instruction: instruction.value,
-      modelProfileId: modelSettings.routes[task],
+      modelProfileId: modelSettings.value.routes[task],
     })
     if (task === 'chapter_card' || task === 'scene_plan') {
       const isCard = task === 'chapter_card'
@@ -2340,7 +2342,7 @@ async function rewriteSelection(preset, executionMode = defaultExecutionMode.val
       selectedText: text,
       rewriteMode: mode,
       instruction: instruction.value,
-      modelProfileId: modelSettings.routes.rewrite,
+      modelProfileId: modelSettings.value.routes.rewrite,
     })
     selectionPreview.mode = modeLabel
     selectionPreview.originalDocument = originalDocument
@@ -2625,8 +2627,8 @@ async function retryGenerationRecord(record, modelProfileId = '') {
 
 async function refreshModelSettings() {
   const loaded = await appService.loadModelSettings()
-  modelSettings.profiles = loaded.profiles
-  modelSettings.routes = loaded.routes
+  globalModelSettings.profiles = loaded.profiles
+  globalModelSettings.routes = loaded.routes
 }
 
 async function saveModelProfile(profile) {
@@ -2655,7 +2657,7 @@ async function deleteModelProfile(id) {
 async function changeTaskRoute(payload) {
   try {
     const routes = await appService.updateTaskRoute(payload)
-    modelSettings.routes = routes
+    globalModelSettings.routes = routes
     showToast('任务路由已更新')
   } catch (error) {
     showToast(`任务路由更新失败：${error.message}`)

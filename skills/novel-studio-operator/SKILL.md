@@ -62,6 +62,8 @@ node .agents/skills/novel-studio-operator/scripts/operate.mjs OPERATION --input 
 
 导入参考小说可用 `references.import --file 文件路径`，支持 TXT、Markdown 和 DOCX。运行 `book.catalog` 查看当前书全部开放操作。
 
+本书模型与任务路由可通过 `models:book-load`、`models:book-options` 和 `models:book-save` 读写。整本书统一切换执行器时，按 references/workflows.md 的本书模型示例操作。
+
 ## 写入与模型边界
 
 - 用户要求“使用 Novel Studio / Codex / Qoder 创作”时，通过 `run.start-inline` 或现有运行的 `run.continue` 生成。新增人物、地点、分卷、关系或情节弧时，先使用对应的 `planning.*.create` 建立正式规划对象，再用返回 ID 启动整卡生成或继续编排。不要把自己在当前聊天里写的文章伪称为应用生成。

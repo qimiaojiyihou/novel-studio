@@ -17,6 +17,8 @@ import { AgentRuntime } from '../electron/agent-runtime.js'
 import { ChapterFinalizer, contentDigest, createFinalizationRepository } from '../electron/chapter-finalization.js'
 import { CreativeInterface, creativeDigest } from '../electron/creative-interface.js'
 import { createZhuqueDetectionService } from '../electron/zhuque-detection.js'
+import { bookModelRepository, effectiveAgentSettings } from '../electron/book-model-routing.js'
+import { agentRunSettings } from '../electron/agent-gateway-router.js'
 import { readCreativeSnapshot } from '../electron/creative-snapshot.js'
 import { startCreativeServer } from '../electron/creative-server.js'
 import { bindCreative, callCreative } from '../scripts/creative-client.mjs'
@@ -49,8 +51,13 @@ function setup(t) {
   })
   const finalizer = new ChapterFinalizer({repository:createFinalizationRepository(db),execute:async (task,record)=>task==='quality_review'
     ? {summary:'工程审稿',issues:[]}: {summary:'交接',facts:[{text:'本章文本',evidence:record.manuscript}],characterStates:[],relationshipChanges:[],timelineEvents:[],openThreads:[],foreshadow:{setups:[],payoffs:[]}} })
+  const routing = bookModelRepository(db, () => ({
+    profiles: ['codex', 'antigravity'].map(provider => ({ id: 'agent:' + provider, provider, name: provider, model: '', enabled: true })),
+    routes: { chapter: 'agent:codex', quality_review: 'agent:codex' },
+  }), () => ({ agentProvider: 'codex', antigravityModel: 'global-model' }))
   const invoke=async(channel,p)=>{
     const routes={
+      'models:book-load':()=>routing.read(p.projectId), 'models:book-save':()=>routing.save(p),
       'agent:start-inline':()=>runtime.startInline({...p,modelRoutes:{creativeRequestId:p._creativeRequestId,codexModel:p.codexModel,codexReasoningEffort:p.codexReasoningEffort}}),
       'agent:get':()=>repository.getRun(p),'agent:list':()=>repository.listRuns(p),'agent:events':()=>repository.listEvents(p.agentRunId,p),
       'agent:cancel':()=>runtime.cancel(p),'agent:pause':()=>runtime.pause(p),'agent:resume':()=>runtime.resume(p),'agent:retry-step':()=>runtime.retryStep(p),
@@ -476,4 +483,42 @@ test('external book operator sends a saved chapter to Zhuque once and reads pers
   f.workspace.updateChapter({ id: chapterId, manuscript: '修改后的正文。' })
   assert.equal((await f.call(0, 'zhuque.get', { chapterId })).stale, true)
   assert.equal(submissions, 1)
+})
+
+test('book model routing round-trips through the external API and applies only to the bound project', async t => {
+  const f = setup(t)
+  const read = index => f.call(index, 'book.read', { action: 'models:book-load' })
+  const before = await read(1)
+  const snapshot = await f.call(0, 'snapshot')
+  const input = { action: 'models:book-save', data: { agentProvider: 'antigravity', applyToTaskRoutes: true,
+    agentSettings: { antigravityModel: 'test-neon', antigravityReasoningEffort: 'high' } },
+    confirm: true, reason: '本书使用测试模型', sourceDigest: snapshot.sourceDigest }
+  const result = await f.call(0, 'book.edit', input, 'book-models-001')
+  assert.deepEqual(result, await read(0))
+  assert.deepEqual(result.routes, { chapter: 'agent:antigravity', quality_review: 'agent:antigravity' })
+  assert.equal(result.reviewerProfileId, 'agent:antigravity')
+  assert.equal(result.executionMode, 'codex')
+  assert.deepEqual(await read(1), before)
+  const project = (await f.call(0, 'snapshot')).project
+  const run = agentRunSettings(effectiveAgentSettings(project, { agentProvider: 'codex' }))
+  assert.deepEqual([run.agentProvider, run.codexModel, run.codexReasoningEffort], ['antigravity', 'test-neon', 'high'])
+  assert.deepEqual(Object.values(JSON.parse(project.creative_preferences_json).collaborativeModels), Array(4).fill('antigravity'))
+  assert.deepEqual(await f.createApi().call(f.tokens[0], { operation: 'book.edit', input, requestId: 'book-models-001' }), result)
+  await assert.rejects(f.call(0, 'book.edit', input, 'book-models-stale'), { code: 'SOURCE_STALE' })
+  const patch = async (data, key) => f.call(0, 'book.edit', { ...input, sourceDigest: (await f.call(0, 'snapshot')).sourceDigest, data }, key)
+  await assert.rejects(patch({ projectId: f.b.project.id }, 'book-models-foreign'), /不接受字段/)
+  await assert.rejects(patch({ agentSettings: { antigravityCliPath: '/tmp/test' } }, 'book-models-path'), /未知模型设置/)
+  await assert.rejects(patch({ agentProvider: 'codex', routes: { quality_review: 'invalid' } }, 'book-models-invalid'), /模型配置不存在/)
+  assert.deepEqual(await read(0), result)
+  const reset = await patch({ routes: { chapter: null }, reviewerProfileId: 'agent:codex', agentSettings: { antigravityModel: null } }, 'book-models-reset')
+  assert.equal(reset.routes.chapter, 'agent:codex')
+  assert.equal(reset.routes.quality_review, 'agent:antigravity')
+  assert.equal(reset.reviewerProfileId, 'agent:codex')
+  assert.equal(reset.agentSettings.antigravityModel, 'global-model')
+  const stages = await patch({ stageModels: { repair: 'codex' }, stageAgentSettings: { repair: { model: 'repair-model', reasoningEffort: 'high' } } }, 'book-models-stages')
+  assert.equal(stages.stageModels.repair, 'codex')
+  assert.equal(stages.stageModels.review, 'antigravity')
+  assert.equal(stages.stageAgentSettings.repair.model, 'repair-model')
+  const switched = await patch({ stageModels: { repair: 'antigravity' } }, 'book-models-switch')
+  assert.equal(switched.stageAgentSettings.repair, undefined)
 })

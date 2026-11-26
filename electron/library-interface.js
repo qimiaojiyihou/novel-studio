@@ -7,7 +7,7 @@ references:load references:packet references:browse references:compare-read revi
 story-change:get story-change:list work-design:state work-design:prompt
 agent:list agent:get agent:events approvals:get generation:list quality:list quality:get quality:blind-packet
 chapter:finalize-get chapter:amendment-preview chapter:manual-preview benchmark:list benchmark:get
-models:load codex:status zhuque:status zhuque:result reader:status reader:remote storage:status project:backup-data project:export-document`
+models:book-load models:book-options models:load codex:status zhuque:status zhuque:result reader:status reader:remote storage:status project:backup-data project:export-document`
 const writes = `
 project:create project:update project:archive project:restore project:delete project:export-file project:import-file project:restore-data project:import-document
 creative:upgrade authoring:save-sample authoring:protect workspace:load workspace:catalog
@@ -22,7 +22,7 @@ knowledge:load knowledge:sync knowledge:checks-refresh knowledge:item-create kno
 knowledge:item-delete knowledge:check-resolve knowledge:candidate-create knowledge:candidate-resolve knowledge:item-candidate-update knowledge:item-candidate-resolve
 context:load context:update context:rebuild prompts:load prompts:template-save prompts:template-bind prompts:style-save
 prompts:addon-save prompts:addon-bind prompts:preview
-models:save models:delete models:route codex:settings-save codex:models
+models:book-save models:save models:delete models:route codex:settings-save codex:models
 work-design:bind work-design:preview work-design:apply approvals:session-model-policy approvals:list approvals:resolve
 agent:start agent:start-inline agent:continue-inline agent:finish-inline agent:pause agent:resume agent:cancel
 agent:confirm-candidate agent:collaborative-review agent:reject-candidate agent:retry-step

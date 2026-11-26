@@ -693,7 +693,11 @@ export function deleteModelProfile(id) {
   if (taskAgentProfile(id)) throw new Error('内置创作执行器由 Agent 设置管理')
   openDatabase()
   const route = database.prepare('SELECT task FROM task_routes WHERE model_profile_id = ? LIMIT 1').get(id)
-  if (route) throw new Error('模型仍被任务路由使用，请先切换任务路由')
+  const book = database.prepare(`SELECT title FROM projects p WHERE
+    json_extract(p.creative_preferences_json, '$.modelRouting.reviewerProfileId') = ? OR
+    EXISTS (SELECT 1 FROM json_each(p.creative_preferences_json, '$.modelRouting.routes') WHERE value = ?) OR
+    EXISTS (SELECT 1 FROM json_each(p.creative_preferences_json, '$.collaborativeModels') WHERE value = ?) LIMIT 1`).get(id, id, id)
+  if (route || book) throw new Error(book ? '模型仍被《' + book.title + '》使用，请先切换本书路由' : '模型仍被任务路由使用，请先切换任务路由')
   database.prepare('DELETE FROM model_profiles WHERE id = ?').run(id)
   return loadModelSettings()
 }

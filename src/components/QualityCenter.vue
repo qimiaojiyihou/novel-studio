@@ -191,7 +191,7 @@ const benchmarkProgress = computed(() => {
 
 watch(() => props.visible, async (visible) => {
   if (!visible) { benchmarkCleanup?.(); benchmarkCleanup = null; return }
-  reviewerProfileId.value = props.modelSettings.routes.quality_review || props.modelSettings.routes.chapter || enabledProfiles.value[0]?.id || ''
+  reviewerProfileId.value = props.modelSettings.reviewerProfileId || props.modelSettings.routes.quality_review || props.modelSettings.routes.chapter || enabledProfiles.value[0]?.id || ''
   benchmarkGenerator.value = props.modelSettings.routes.planning_field || enabledProfiles.value[0]?.id || ''
   benchmarkReviewer.value = reviewerProfileId.value
   benchmarkCleanup = appService.onBenchmarkEvent(async (event) => {

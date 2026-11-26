@@ -9,7 +9,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, shell, safeStorage } from 'e
 import { createReaderPublisher } from './reader-publisher.js'
 import { applicationMenuTemplate } from './application-menu.js'
 import { CREATIVE_BUILD_ID } from './build-info.js'
-import { collaborativeAgentProvider, collaborativeWorkflow, collaborativeProfile, COLLABORATIVE_WORKFLOW_ID } from './collaborative-writing.js'
+import { collaborativeAgentProvider, collaborativeWorkflow, collaborativeProfile, COLLABORATIVE_STAGES, COLLABORATIVE_WORKFLOW_ID } from './collaborative-writing.js'
 import { deleteProjectOffMainThread } from './project-deletion.js'
 import { runStorageMaintenanceBatch, runAutomaticHistoryCleanup } from './storage-maintenance-runner.js'
 import { readHistoryCleanupSettings, saveHistoryCleanupSettings, historyCleanupDue } from './automatic-history-cleanup.js'
@@ -190,7 +190,7 @@ import { QoderAgentGateway, inspectQoderRuntime } from './qoder-agent-gateway.js
 import { AntigravityAgentGateway, inspectAntigravityRuntime } from './antigravity-agent-gateway.js'
 import { GrokAgentGateway, inspectGrokRuntime } from './grok-agent-gateway.js'
 import { ClaudeAgentGateway, inspectClaudeRuntime } from './claude-agent-gateway.js'
-import { projectAgentProvider } from './project-agent.js'
+import { bookModelRepository, bookRouting, effectiveAgentSettings, effectiveModelSettings } from './book-model-routing.js'
 import { AgentGatewayRouter, agentProviderLabel, agentProviderModel, agentProviderReasoningEffort, agentProviderBackend, normalizeAgentProvider, agentRunSettings } from './agent-gateway-router.js'
 import { createCodexBookWorkspace, createCodexProjectMirror, findCodexBookWorkspace, removeCodexBookWorkspace } from './codex-project-mirror.js'
 import { codexTaskDisplayTitle } from './codex-task-label.js'
@@ -572,7 +572,7 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
   const localRevision = inlineAction?.patchSource && inlineAction.modificationScope?.kind !== 'whole'
     ? { text: inlineAction.patchSource.text, scope: inlineAction.modificationScope }
     : undefined
-  const codexSettings = loadCodexSettings()
+  const codexSettings = bookAgentSettings(run.projectId)
   const agentProvider = normalizeAgentProvider(run.modelRoutes?.agentProvider ?? codexSettings?.agentProvider)
   const scenes = chapterWritingScenes({ task: step.task, intent, chapter }, agentProvider, step)
   const foreshadows = scenes.length ? loadSceneForeshadows(openDatabase(), run.projectId, chapter.chapter_no) : []
@@ -1279,7 +1279,7 @@ async function initializeCodexIntegration() {
     prepareCodexPrompt,
     completeCodexGeneration,
     runIndependentReview: async ({ run, step, sourceCandidate, eventContext, signal }) => {
-      const profileId = run.modelRoutes?.reviewerProfileId || (run.executionMode === 'codex' ? 'codex' : loadModelSettings().routes?.quality_review) || ''
+      const profileId = run.modelRoutes?.reviewerProfileId || (run.executionMode === 'codex' ? 'codex' : bookModels(run.projectId).routes?.quality_review) || ''
       const useCodex = collaborativeAgentProvider(profileId)
       if (!useCodex && !loadModelSettings().profiles.some(profile => profile.id === profileId && profile.enabled)) throw new Error('请为独立审稿选择质量评审路由或 Codex 新会话')
       let child = step.output?.reviewRunId ? getAgentRun(step.output.reviewRunId) : null
@@ -1402,7 +1402,7 @@ async function initializeCodexIntegration() {
       const key = isReview ? 'review_run_id' : 'state_run_id'
       let run = record[key] ? getAgentRun(record[key]) : null
       if (record.reviewer.executionMode === 'app_model') {
-        const profile = loadModelSettings().profiles.find(item => item.id === record.reviewer.profileId && item.enabled)
+        const profile = bookModels(record.project_id).profiles.find(item => item.id === record.reviewer.profileId && item.enabled)
         if (!profile || profile.model !== record.reviewer.model || profile.provider !== record.reviewer.provider
           || JSON.stringify(profile.settings) !== JSON.stringify(record.reviewer.settings)) throw new Error('锁定的审稿配置已变化，请选择当前审稿模型并重新检查。')
       }
@@ -1680,7 +1680,7 @@ async function runGenerationTask(event, payload = {}, { retryOfId = '', benchmar
     creativePackVersion: frozenRun?.creativePack?.version,
     chapterStateMode: frozenRun?.modelRoutes?.chapterStateMode,
   }) : null
-  const modelSettings = loadModelSettings()
+  const modelSettings = effectiveModelSettings(workspace.project, loadModelSettings())
   const routedModelProfileId = modelSettings.routes[payload.task]
     || (payload.task === 'quality_review' ? modelSettings.routes.chapter : '')
     || 'local-default'
@@ -1821,7 +1821,7 @@ function qualityPreflight(payload = {}) {
     intent: payload.intent || (chapter.manuscript?.trim() ? 'rewrite' : 'draft'),
     cursorOffset: payload.cursorOffset,
   })
-  const settings = loadModelSettings()
+  const settings = effectiveModelSettings(workspace.project, loadModelSettings())
   const profileId = payload.modelProfileId || settings.routes.chapter || ''
   const profile = settings.profiles.find((item) => item.id === profileId && item.enabled)
   const needsKey = profile && !['local', 'mock'].includes(profile.provider)
@@ -1856,7 +1856,7 @@ async function reviewGenerationQuality(event, payload = {}, options = {}) {
     intent: 'analysis',
     projectId: source.projectId,
     chapterId: source.chapterId,
-    modelProfileId: payload.reviewerProfileId || '',
+    modelProfileId: payload.reviewerProfileId || bookRouting(workspace.project).reviewerProfileId || '',
     parentGenerationId: source.id,
     deterministicChecks,
     agentRunId: payload.agentRunId,
@@ -2388,7 +2388,7 @@ async function importProjectFile() {
 function registerAppHandler(channel, handler) {
   creativeHandlers.set(channel, handler)
   const execute = (event, payload) => {
-    const mutations = /:(start|start-inline|continue-inline|pause|resume|cancel|finish-inline|confirm-candidate|reject-candidate|retry-step|resolve|create|update|delete|reorder|document-save|style-save|entity-update|finalize-start|finalize-confirm|amendment-confirm|manual-confirm|restore|protect|save-sample|import-document|import-text|book-update|book-delete|guide-save|settings-save|trial-save)$/
+    const mutations = /:(start|start-inline|continue-inline|pause|resume|cancel|finish-inline|confirm-candidate|reject-candidate|retry-step|resolve|create|update|delete|reorder|document-save|style-save|entity-update|finalize-start|finalize-confirm|amendment-confirm|manual-confirm|restore|protect|save-sample|import-document|import-text|book-update|book-delete|guide-save|settings-save|book-save|trial-save)$/
     if (!mutations.test(channel)) return handler(event, payload)
     lastForegroundWriteAt = Date.now()
     const value = payload && typeof payload === 'object' ? payload : {}
@@ -2432,7 +2432,7 @@ async function initializeCreativeInterface() {
     },
     snapshot:projectId => readCreativeSnapshot(db,projectId),
     stageCandidate:input => {
-      const defaults=loadCodexSettings()
+      const defaults=bookAgentSettings(input.projectId)
       const agentProvider=normalizeAgentProvider(defaults.agentProvider)
       return agentRuntime.stageExternalCandidate({ ...input,modelRoutes:{ codexModel:agentProviderModel(defaults, agentProvider),
         codexReasoningEffort:agentProviderReasoningEffort(defaults, agentProvider),codexFastMode:agentProvider === 'codex' && defaults.fastMode,codexAuthMethod:agentRunSettings(defaults).codexAuthMethod,
@@ -2465,10 +2465,10 @@ async function runReferenceComparison(payload) {
   activeComparisons.set(payload.projectId, controller)
   try {
     let generate
-    const selectedProfileId = payload.modelProfileId || (payload.backend === 'app' ? loadModelSettings().routes.planning_field : '')
+    const selectedProfileId = payload.modelProfileId || (payload.backend === 'app' ? bookModels(payload.projectId).routes.planning_field : '')
     const backend = resume?.model.provider || (payload.backend === 'app' ? taskAgentProfile(selectedProfileId)?.provider || 'app' : payload.backend)
     if (backend === 'antigravity' && !resume?.model.profileId) {
-      const defaults = loadCodexSettings()
+      const defaults = bookAgentSettings(payload.projectId)
       comparisonGateway = new AntigravityAgentGateway({ settingsProvider: () => defaults })
       const settings = resume?.model || {
         provider: backend, model: agentProviderModel(defaults, backend), reasoningEffort: agentProviderReasoningEffort(defaults, backend),
@@ -2488,13 +2488,13 @@ async function runReferenceComparison(payload) {
         return result.structuredOutput?.text
       }
     } else if (backend === 'codex') {
-      const defaults = loadCodexSettings()
+      const defaults = bookAgentSettings(payload.projectId)
       const settings = resume?.model || { model: agentProviderModel(defaults, 'codex'), reasoningEffort: agentProviderReasoningEffort(defaults, 'codex'), fastMode: Boolean(defaults.fastMode) }
       if (!settings.model) throw new Error('请先在 Codex 设置中选择具体模型，以便各稿使用相同配置')
       model = { provider: 'codex', ...settings }
       generate = (messages, signal) => generateComparisonCodex(codexGateway, settings, messages, signal)
     } else {
-      const settings = loadModelSettings()
+      const settings = bookModels(payload.projectId)
       const profile = settings.profiles.find(item => item.id === (resume?.model.profileId || payload.modelProfileId || settings.routes.planning_field) && item.enabled)
       if (!profile?.model || !profile.baseUrl || profile.provider === 'mock') throw new Error('请选择已配置的应用模型')
       if (resume && JSON.stringify(profile) !== JSON.stringify(resume.model.profileSnapshot)) throw new Error('这组盲评的模型配置已变化，请恢复配置后续接')
@@ -2550,7 +2550,7 @@ const activeImportAnalyses = new Set()
 
 async function analyzeImportedReferences(event, payload, repo, result) {
   const projectId = payload.projectId
-  if (!result.needsAnalysis || !['app_model', 'codex'].includes(payload.analyzeWith)) return result
+  if (!result.needsAnalysis || !['app_model', 'codex', 'antigravity'].includes(payload.analyzeWith)) return result
   if (activeImportAnalyses.has(projectId)) return { ...result, analysisError: '本书已有分析正在运行，请稍后刷新资料。' }
   activeImportAnalyses.add(projectId)
   try {
@@ -2559,7 +2559,7 @@ async function analyzeImportedReferences(event, payload, repo, result) {
     const packet = repo.taskPacket({ projectId, analysisPreset })
     let text
     if (payload.analyzeWith === 'codex') {
-      const defaults = loadCodexSettings()
+      const defaults = bookAgentSettings(payload.projectId)
       const { messages } = compilePrompt({ task: 'planning_field', referenceStyleAnalysis: true, instruction: packet.instruction })
       text = await generateComparisonCodex(codexGateway, {
         model: agentProviderModel(defaults, 'codex'), reasoningEffort: agentProviderReasoningEffort(defaults, 'codex'), fastMode: Boolean(defaults.fastMode),
@@ -2567,7 +2567,7 @@ async function analyzeImportedReferences(event, payload, repo, result) {
     } else {
       const generated = await runGenerationTask(event, {
         taskId: 'reference-import-' + randomBytes(16).toString('hex'), task: 'planning_field', intent: 'analysis',
-        projectId, modelProfileId: payload.modelProfileId, referenceStyleAnalysis: true, referenceAnalysisPreset: analysisPreset,
+        projectId, modelProfileId: payload.analyzeWith === 'antigravity' ? 'agent:antigravity' : payload.modelProfileId, referenceStyleAnalysis: true, referenceAnalysisPreset: analysisPreset,
         referenceMode: 'analysis', referenceInputDigest: packet.inputDigest, referenceSourceDigest: packet.sourceDigest,
       })
       if (generated.execution === 'mock') throw new Error('请配置分析模型或选择 Codex 后再分析')
@@ -2584,9 +2584,16 @@ async function analyzeImportedReferences(event, payload, repo, result) {
   }
 }
 
-function bookAgentProvider(projectId, globalProvider) {
-  const project = openDatabase().prepare('SELECT creative_preferences_json FROM projects WHERE id=?').get(projectId)
-  return projectAgentProvider(project, globalProvider)
+function routingProject(projectId) {
+  return openDatabase().prepare('SELECT creative_preferences_json FROM projects WHERE id=?').get(projectId)
+}
+
+function bookAgentSettings(projectId) {
+  return effectiveAgentSettings(routingProject(projectId), loadCodexSettings())
+}
+
+function bookModels(projectId) {
+  return effectiveModelSettings(routingProject(projectId), loadModelSettings())
 }
 
 function registerIpc() {
@@ -2781,6 +2788,16 @@ function registerIpc() {
   ipcMain.handle('prompts:addon-save', (_event, payload) => savePromptAddon(payload))
   ipcMain.handle('prompts:addon-bind', (_event, payload) => setPromptAddonBinding(payload))
   ipcMain.handle('prompts:preview', (_event, payload) => compilePromptPreview(payload))
+  const modelRouting = () => bookModelRepository(openDatabase(), loadModelSettings, loadCodexSettings)
+  ipcMain.handle('models:book-load', (_event, { projectId }) => modelRouting().read(projectId))
+  ipcMain.handle('models:book-save', (_event, payload) => modelRouting().save(payload))
+  ipcMain.handle('models:book-options', async (_event, { projectId, agentProvider, model, reasoningEffort }) => {
+    const current = modelRouting().read(projectId)
+    const provider = agentProvider ?? current.agentProvider
+    if (!['codex', 'antigravity', 'grok', 'qoder', 'claude'].includes(provider)) throw new Error('创作 Agent 无效')
+    const result = await inspectCodexModels({ agentProvider: provider, model, reasoningEffort }, !reasoningEffort)
+    return { agentProvider: provider, selected: result.status.selected, configOptions: result.status.configOptions || [], warning: result.status.configurationWarning || '' }
+  })
   ipcMain.handle('models:load', () => loadModelSettings())
   ipcMain.handle('models:save', (_event, profile) => saveModelProfile(profile))
   ipcMain.handle('models:delete', (_event, id) => deleteModelProfile(id))
@@ -2941,18 +2958,21 @@ function registerIpc() {
     return { projectId, enabled: codexSessionModelApprovalProjects.has(projectId), expiresOnAppExit: true }
   })
   ipcMain.handle('agent:start', (event, payload) => {
-    const codexDefaults = loadCodexSettings()
-    const agentProvider = payload.workflowId === COLLABORATIVE_WORKFLOW_ID ? 'codex' : normalizeAgentProvider(payload.agentProvider ?? bookAgentProvider(payload.projectId, codexDefaults.agentProvider))
+    const preferences = JSON.parse(routingProject(payload.projectId)?.creative_preferences_json || '{}')
+    const codexDefaults = bookAgentSettings(payload.projectId)
+    const stageModels = { ...Object.fromEntries(COLLABORATIVE_STAGES.map(({ id }) => [id, codexDefaults.agentProvider === 'antigravity' ? 'antigravity' : 'codex'])), ...preferences.collaborativeModels, ...payload.stageModels }
+    const stageSettings = payload.stageAgentSettings ?? (payload.stageModels ? {} : preferences.collaborativeAgentSettings)
+    const agentProvider = payload.workflowId === COLLABORATIVE_WORKFLOW_ID ? 'codex' : normalizeAgentProvider(payload.agentProvider ?? codexDefaults.agentProvider)
     return agentRuntime.start({
       ...payload,
       modelRoutes: {
         ...(payload._creativeRequestId ? { creativeRequestId:payload._creativeRequestId } : {}),
         modelProfileId: payload.modelProfileId || '',
-        reviewerProfileId: payload.reviewerProfileId || '',
-        stageModels: payload.stageModels,
-        stageAgentSettings: Object.fromEntries(Object.entries(payload.stageModels || {}).filter(([,id]) => collaborativeAgentProvider(id)).map(([stage,id]) => {
+        reviewerProfileId: payload.reviewerProfileId || bookModels(payload.projectId).reviewerProfileId || '',
+        stageModels: payload.workflowId === COLLABORATIVE_WORKFLOW_ID ? stageModels : undefined,
+        stageAgentSettings: Object.fromEntries(Object.entries(payload.workflowId === COLLABORATIVE_WORKFLOW_ID ? stageModels || {} : {}).filter(([,id]) => collaborativeAgentProvider(id)).map(([stage,id]) => {
           const defaults = agentRunSettings(codexDefaults, {}, collaborativeAgentProvider(id))
-          const overrides = payload.stageAgentSettings?.[stage] || {}
+          const overrides = stageSettings?.[stage] || {}
           return [stage, { model: overrides.model ?? defaults.codexModel, reasoningEffort: overrides.reasoningEffort ?? defaults.codexReasoningEffort }]
         })),
       targetLength: Math.max(800, Math.min(12000, Math.round(Number(payload.targetLength) || 2000))),
@@ -2968,15 +2988,15 @@ function registerIpc() {
         projectId: payload.projectId, chapterId: payload.chapterId, expectedDigest: payload.target.zhuqueDigest,
       })
     }
-    const codexDefaults = loadCodexSettings()
-    const agentProvider = normalizeAgentProvider(payload.agentProvider ?? bookAgentProvider(payload.projectId, codexDefaults.agentProvider))
+    const codexDefaults = bookAgentSettings(payload.projectId)
+    const agentProvider = normalizeAgentProvider(payload.agentProvider ?? codexDefaults.agentProvider)
     return agentRuntime.startInline({
       ...payload,
       modelRoutes: {
         ...(payload._creativeRequestId ? { creativeRequestId:payload._creativeRequestId } : {}),
         modelProfileId: payload.modelProfileId || '',
         planning_field: payload.modelProfileId || '',
-        reviewerProfileId: payload.reviewerProfileId || '',
+        reviewerProfileId: payload.reviewerProfileId || bookModels(payload.projectId).reviewerProfileId || '',
         appModelName: payload.modelProfileName || '',
         targetLength: Math.max(0, Math.min(12000, Math.round(Number(payload.targetLength) || 0))),
         ...agentRunSettings(codexDefaults, payload, agentProvider),
@@ -2985,14 +3005,14 @@ function registerIpc() {
   })
   ipcMain.handle('agent:continue-inline', (event, payload = {}) => agentRuntime.continueInline(payload, event))
   ipcMain.handle('chapter:finalize-start', async (_event, payload = {}) => {
-    const settings = loadModelSettings()
-    const requested = payload.reviewer || {}
+    const settings = bookModels(payload.projectId)
+    const requested = payload.reviewer || (settings.reviewerProfileId ? { profileId: settings.reviewerProfileId } : {})
     const executionMode = requested.executionMode ?? (requested.profileId ? 'app_model' : listProjects().find(item => item.id === payload.projectId)?.default_execution_mode || 'codex')
     const profileId = requested.profileId || settings.routes?.quality_review || ''
     const profile = settings.profiles.find(item => item.id === profileId && item.enabled)
     if (executionMode === 'app_model' && !profile) throw new Error('请先在模型设置中选择质量评审模型，或选择 Codex 独立审稿')
-    const codex = loadCodexSettings()
-    const selectedAgentProvider = normalizeAgentProvider(requested.agentProvider ?? bookAgentProvider(payload.projectId, codex.agentProvider))
+    const codex = bookAgentSettings(payload.projectId)
+    const selectedAgentProvider = normalizeAgentProvider(requested.agentProvider ?? codex.agentProvider)
     const selectedAgentLabel = agentProviderLabel(selectedAgentProvider)
     const selectedAgentModel = agentProviderModel(codex, selectedAgentProvider)
     const reviewer = executionMode === 'codex'
