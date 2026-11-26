@@ -165,7 +165,7 @@ async function loadPreferences() {
     agentStatus.value = status
     stageDirectorySequence++; Object.keys(stageCatalogs).forEach(key => delete stageCatalogs[key])
     launch.executionMode = creativePreferences.value.executionMode
-    launch.reviewerProfileId = launch.executionMode === 'codex' ? 'codex' : ''
+    launch.reviewerProfileId = props.modelSettings.reviewerProfileId || (launch.executionMode === 'codex' ? 'codex' : '')
     launch.workflowId = creativePreferences.value.workflows.some(item => item.id === 'chapter-compact') ? 'chapter-compact' : 'chapter-creation'
     Object.assign(stageModels, Object.fromEntries(COLLABORATIVE_STAGES.map(stage => [stage.id, provider.value === 'antigravity' ? 'antigravity' : 'codex'])), preferences.preferences?.collaborativeModels || {})
     for (const stage of COLLABORATIVE_STAGES) Object.assign(stageAgentSettings[stage.id], stageDefaults(stage.id), preferences.preferences?.collaborativeAgentSettings?.[stage.id] || {})
@@ -242,7 +242,7 @@ async function startRun() {
       executionMode: mode,
       ...(collaborativeSelected.value ? { stageModels: { ...stageModels }, stageAgentSettings: JSON.parse(JSON.stringify(stageAgentSettings)) } : {}),
       modelProfileId: showModelOverrides.value ? launch.modelProfileId : '',
-      reviewerProfileId: showModelOverrides.value ? launch.reviewerProfileId : mode === 'codex' ? 'codex' : '',
+      reviewerProfileId: showModelOverrides.value ? launch.reviewerProfileId : props.modelSettings.reviewerProfileId || (mode === 'codex' ? 'codex' : ''),
       targetLength: Math.max(800, Math.min(12000, Math.round(Number(launch.targetLength) || 2000))),
     })
     runs.value.unshift(run)
@@ -268,7 +268,7 @@ async function resolveCandidate(accept) {
 async function pauseRun() { activeRun.value = await appService.pauseAgentRun(activeRun.value.id) }
 function isStageAgent(stage) { return Boolean(collaborativeAgentProvider(stageModels[stage])) }
 function stageDefaults(stage) {
-  const settings = agentStatus.value.settings || {}, provider = collaborativeAgentProvider(stageModels[stage])
+  const settings = { ...agentStatus.value.settings, ...creativePreferences.value?.preferences?.modelRouting?.agentSettings }, provider = collaborativeAgentProvider(stageModels[stage])
   return { model: provider && provider !== 'codex' ? settings[provider + 'Model'] || '' : settings.model || '', reasoningEffort: provider && provider !== 'codex' ? settings[provider + 'ReasoningEffort'] || '' : settings.reasoningEffort || '' }
 }
 function stageChoices(stage, id) {

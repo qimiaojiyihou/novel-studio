@@ -1,3 +1,5 @@
+import { bookModelFields } from './book-model-routing.js'
+
 // The book-bound API accepts only these fields. A bare argument is projected to an ID
 // only after the owner's project is checked. Nested project IDs never control dispatch.
 const actions = new Map()
@@ -9,6 +11,9 @@ const object = (kind, channel, table, key = 'id') => add(kind, channel, key, { [
 project('read', 'project:backup-data')
 add('read', 'project:export-document', 'format')
 add('read', 'creative:preferences')
+add('read', 'models:book-load')
+add('read', 'models:book-options', 'agentProvider model reasoningEffort')
+add('write', 'models:book-save', bookModelFields)
 add('read', 'references:load')
 add('read', 'references:packet', 'mode kind brief preference analysisPreset')
 add('read', 'references:browse', 'bookId autoSelect query page chapter offset', { bookId: 'reference_novels' })

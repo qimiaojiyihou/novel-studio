@@ -98,7 +98,7 @@ const props = defineProps({ defaultMode: { type: String, default: 'codex' }, pro
 const emit = defineEmits(['close', 'completed'])
 const dialogElement = ref(null)
 useDialogFocus(dialogElement, () => emit('close'))
-const record = ref(null), reviewerChoice = ref(props.defaultMode === 'app_model' ? 'route' : 'codex'), reason = ref(''), error = ref(''), busy = ref(false), approvals = ref([]), handoffEvents = ref([]), nowMs = ref(Date.now())
+const record = ref(null), reviewerChoice = ref(props.settings.reviewerProfileId || (props.defaultMode === 'app_model' ? 'route' : 'codex')), reason = ref(''), error = ref(''), busy = ref(false), approvals = ref([]), handoffEvents = ref([]), nowMs = ref(Date.now())
 const evidenceEdits = ref({}), editStateDigest = ref(''), stateReason = ref('')
 const evidenceReasonElement = ref(null), evidenceFeedbackElement = ref(null)
 const evidenceError = ref(''), evidenceFeedback = ref(''), reasonMissing = ref(false)

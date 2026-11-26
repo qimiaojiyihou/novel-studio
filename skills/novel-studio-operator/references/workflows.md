@@ -42,7 +42,7 @@ snapshot 的规划条目可能含 `content_json`、`data_json`；解析后阅读
 
 | 正式内容 | 操作 | 可写字段与规则 |
 |---|---|---|
-| 书名、题材、故事种子、项目文风、默认执行方式 | `project.update` | `title?`, `genre?`, `idea?`, `style?`, `default_execution_mode?`；至少一项。故事种子就是 `idea`，项目文风就是 `style` |
+| 书名、题材、故事种子、项目文风、默认执行方式 | `project.update` | `title?`, `genre?`, `idea?`, `style?`, `default_execution_mode?`, `agentProvider?`, `target_word_count?`；至少一项。故事种子就是 `idea`，项目文风就是 `style` |
 | 章名、正文、章节卡、场景计划 | `chapter.update` | `id`, `title?`, `manuscript?`, `expectedManuscript?`, `card?`, `scenePlan?`；`card` 为完整对象，`scenePlan` 为文本或完整对象 |
 | 章节顺序 | `chapters.reorder` | `chapterIds`；提交本书全部章节 ID 的目标顺序，不传局部子集 |
 | 故事基础、世界总设定、总纲 | `planning.document.save` | `kind`, `content`；kind 从 snapshot 中现有 planning document 读取，`content` 为合并后的完整对象 |
@@ -220,3 +220,15 @@ node .agents/skills/novel-studio-operator/scripts/operate.mjs zhuque.get --input
 ```
 
 detect.json 包含 chapterId、confirm:true 和 reason；chapter.json 只需 chapterId。送检使用应用中已配置的朱雀密钥，会把该章节已保存的正文发送给朱雀。相同 request-id 的成功重试复用回执。读取结果不会发起新的检测。
+
+### 本书模型与任务路由
+
+读本书执行方式、有效模型、任务槽位、独立审稿和局部覆盖，用 `book.read`，输入 `{"action":"models:book-load"}`。读本机 Antigravity 模型目录，用 `book.read`，输入 `{"action":"models:book-options","data":{"agentProvider":"antigravity"}}`。用返回的 model 选项值再次查询可查看该模型的 reasoning_effort 选项；保存实际 ID。查询可传 model 和 reasoningEffort；selected 是临时诊断会话的实际回读。
+
+作者要求“本书全部用 Antigravity”时，用 `book.edit` 提交一笔写入，格式如下。替换模型 ID、强度值和来源摘要；继续使用稳定的 request-id。
+
+```json
+{"action":"models:book-save","data":{"agentProvider":"antigravity","agentSettings":{"antigravityModel":"目录中的模型ID","antigravityReasoningEffort":"目录中的强度值"},"applyToTaskRoutes":true},"sourceDigest":"snapshot 返回的摘要","confirm":true,"reason":"作者要求本书所有任务使用指定模型"}
+```
+
+这会设置本书默认 Agent、全部应用任务槽位、独立审稿和四阶段协作默认选择。协作环节可分别传 stageModels 和 stageAgentSettings，例如 `{"stageModels":{"review":"antigravity"},"stageAgentSettings":{"review":{"model":"gemini-4-neon","reasoningEffort":"high"}}}`。单独改槽位可传 `routes`，例如 `{"routes":{"quality_review":"agent:codex"}}`；独立审稿可传 `reviewerProfileId`。按槽位使用应用模型时设 `executionMode:"app_model"`。模型字段、单个任务路由或独立审稿传 null 可恢复继承。保存后回读 models:book-load。新运行的 run.get 可核对该次冻结的模型和强度。
