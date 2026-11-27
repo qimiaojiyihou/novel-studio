@@ -1,5 +1,5 @@
 <template>
-  <div v-if="visible" class="work-sync-backdrop" @mousedown.self="emit('close')">
+  <div v-if="visible" v-dialog-escape="() => emit('close')" class="work-sync-backdrop" @mousedown.self="emit('close')">
     <section class="work-sync-dialog" role="dialog" aria-modal="true" aria-labelledby="work-sync-title">
       <header class="work-sync-header">
         <div><span class="eyebrow">CHATGPT WORK · DESIGN SYNC</span><h2 id="work-sync-title">同步《{{ project?.title }}》的设计</h2><p>按固定对话和版本增量写入设定；正文不会被同步包修改。</p></div>

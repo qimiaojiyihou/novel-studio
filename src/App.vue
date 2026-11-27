@@ -503,7 +503,7 @@
       @keep-editing="keepConflictDraft"
       @load-latest="loadLatestAfterConflict"
     />
-    <div v-if="newProjectOpen" class="project-dialog-backdrop" @mousedown.self="newProjectOpen = false">
+    <div v-if="newProjectOpen" v-dialog-escape="() => (newProjectOpen = false)" class="project-dialog-backdrop" @mousedown.self="newProjectOpen = false">
       <form class="project-dialog project-brief-dialog" @submit.prevent="createNewProject">
         <span class="eyebrow copper">NEW MANUSCRIPT</span>
         <h2>建立新的作品</h2>
@@ -530,7 +530,7 @@
         </div>
       </form>
     </div>
-    <div v-if="editProjectOpen" class="project-dialog-backdrop" @mousedown.self="editProjectOpen = false">
+    <div v-if="editProjectOpen" v-dialog-escape="() => (editProjectOpen = false)" class="project-dialog-backdrop" @mousedown.self="editProjectOpen = false">
       <form class="project-dialog project-edit-dialog project-brief-dialog" @submit.prevent="saveProjectEdits">
         <span class="eyebrow copper">PROJECT NOTES</span>
         <h2>{{ editProjectDraft.work_format === 'short_story' ? '编辑短故事信息' : '编辑项目信息' }}</h2>
@@ -565,7 +565,7 @@
         </div>
       </form>
     </div>
-    <div v-if="newChapterOpen" class="project-dialog-backdrop" @mousedown.self="newChapterOpen = false">
+    <div v-if="newChapterOpen" v-dialog-escape="() => (newChapterOpen = false)" class="project-dialog-backdrop" @mousedown.self="newChapterOpen = false">
       <form class="project-dialog chapter-create-dialog" @submit.prevent="createNewChapter">
         <span class="eyebrow copper">NEXT CHAPTER</span>
         <h2>添加下一章</h2>
@@ -588,7 +588,7 @@
         </div>
       </form>
     </div>
-    <div v-if="renameChapterOpen" class="project-dialog-backdrop" @mousedown.self="renameChapterOpen = false">
+    <div v-if="renameChapterOpen" v-dialog-escape="() => (renameChapterOpen = false)" class="project-dialog-backdrop" @mousedown.self="renameChapterOpen = false">
       <form class="project-dialog compact-dialog" @submit.prevent="saveChapterRename">
         <span class="eyebrow copper">CHAPTER LABEL</span>
         <h2>重命名章节</h2>
@@ -600,7 +600,7 @@
         </div>
       </form>
     </div>
-    <div v-if="confirmDialog.visible" class="project-dialog-backdrop confirm-backdrop" @mousedown.self="closeConfirmation">
+    <div v-if="confirmDialog.visible" v-dialog-escape="closeConfirmation" class="project-dialog-backdrop confirm-backdrop" @mousedown.self="closeConfirmation">
       <section class="project-dialog confirm-dialog" role="alertdialog" aria-modal="true" :aria-label="confirmDialog.title">
         <span class="eyebrow" :class="{ copper: confirmDialog.danger }">{{ confirmDialog.danger ? 'IRREVERSIBLE ACTION' : 'CONFIRM ACTION' }}</span>
         <h2>{{ confirmDialog.title }}</h2>

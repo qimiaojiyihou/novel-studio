@@ -1,5 +1,5 @@
 <template>
-  <div v-if="visible" class="version-backdrop" @mousedown.self="$emit('close')">
+  <div v-if="visible" v-dialog-escape="() => !restoring && $emit('close')" class="version-backdrop" @mousedown.self="$emit('close')">
     <aside class="version-drawer" role="dialog" aria-modal="true" aria-label="版本历史">
       <header class="version-header">
         <div>

@@ -1,5 +1,5 @@
 <template>
-  <div class="manuscript-conflict-backdrop">
+  <div v-dialog-escape="() => !busy && $emit('keep-editing')" class="manuscript-conflict-backdrop">
     <section ref="panel" class="manuscript-conflict-dialog" role="dialog" aria-modal="true" aria-label="正文版本冲突">
       <header>
         <span class="eyebrow copper">MANUSCRIPT CONFLICT</span>
@@ -45,9 +45,9 @@ defineProps({
   busy: Boolean,
   error: { type: String, default: '' },
 })
-const emit = defineEmits(['keep-editing', 'load-latest'])
+defineEmits(['keep-editing', 'load-latest'])
 const panel = ref(null)
-useDialogFocus(panel, () => emit('keep-editing'))
+useDialogFocus(panel)
 </script>
 
 <style scoped>

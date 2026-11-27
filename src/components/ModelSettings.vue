@@ -1,5 +1,5 @@
 <template>
-  <div v-if="visible" class="settings-backdrop" @click.self="$emit('close')">
+  <div v-if="visible" v-dialog-escape="() => $emit('close')" class="settings-backdrop" @click.self="$emit('close')">
     <section class="settings-panel" aria-label="模型与任务路由">
       <header class="settings-header">
         <div>

@@ -487,7 +487,7 @@
       </aside>
     </div>
 
-    <div v-if="deleteTarget" class="planning-confirm-backdrop" @mousedown.self="deleteTarget = null">
+    <div v-if="deleteTarget" v-dialog-escape="() => (deleteTarget = null)" class="planning-confirm-backdrop" @mousedown.self="deleteTarget = null">
       <section class="planning-confirm">
         <span class="eyebrow copper">{{ deleteDialog.eyebrow }}</span>
         <h2>删除“{{ deleteDialog.title }}”？</h2>

@@ -1,5 +1,5 @@
 <template>
-  <div v-if="visible" class="review-backdrop" role="presentation">
+  <div v-if="visible" v-dialog-escape class="review-backdrop" role="presentation">
     <section class="review-panel" role="dialog" aria-modal="true" aria-labelledby="review-title">
       <header class="review-header">
         <div>

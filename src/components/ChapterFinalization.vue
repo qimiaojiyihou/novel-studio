@@ -1,5 +1,5 @@
 <template>
-  <div class="finalize-backdrop" @click.self="$emit('close')">
+  <div v-dialog-escape="() => $emit('close')" class="finalize-backdrop" @click.self="$emit('close')">
     <section ref="dialogElement" class="finalize-panel" role="dialog" aria-modal="true" aria-label="完成本章" tabindex="-1">
       <header><div><small>章节定稿</small><h2>完成本章</h2></div><button @click="$emit('close')" aria-label="关闭定稿面板">×</button></header>
       <ol v-if="completionMode === 'review' && !record?.checks?.manualFinalization" class="finalize-progress" aria-label="定稿进度">
@@ -97,7 +97,7 @@ import { HANDOFF_SECTIONS, evidenceQuote, handoffItems, handoffItemText } from '
 const props = defineProps({ defaultMode: { type: String, default: 'codex' }, projectId: String, chapterId: String, targetLength: { type: Number, default: 2000 }, settings: { type: Object, default: () => ({ profiles: [], routes: {} }) } })
 const emit = defineEmits(['close', 'completed'])
 const dialogElement = ref(null)
-useDialogFocus(dialogElement, () => emit('close'))
+useDialogFocus(dialogElement)
 const record = ref(null), reviewerChoice = ref(props.settings.reviewerProfileId || (props.defaultMode === 'app_model' ? 'route' : 'codex')), reason = ref(''), error = ref(''), busy = ref(false), approvals = ref([]), handoffEvents = ref([]), nowMs = ref(Date.now())
 const evidenceEdits = ref({}), editStateDigest = ref(''), stateReason = ref('')
 const evidenceReasonElement = ref(null), evidenceFeedbackElement = ref(null)
