@@ -276,7 +276,7 @@
       </aside>
     </div>
 
-    <div v-if="selectedCandidate" class="knowledge-confirm-backdrop" @mousedown.self="selectedCandidate = null">
+    <div v-if="selectedCandidate" v-dialog-escape="() => (selectedCandidate = null)" class="knowledge-confirm-backdrop" @mousedown.self="selectedCandidate = null">
       <section class="knowledge-confirm candidate-review">
         <span class="eyebrow copper">AI CANDIDATE REVIEW</span>
         <h2>{{ candidateTitle(selectedCandidate) }}</h2>
@@ -286,7 +286,7 @@
       </section>
     </div>
 
-    <div v-if="deleteTarget" class="knowledge-confirm-backdrop" @mousedown.self="deleteTarget = null">
+    <div v-if="deleteTarget" v-dialog-escape="() => (deleteTarget = null)" class="knowledge-confirm-backdrop" @mousedown.self="deleteTarget = null">
       <section class="knowledge-confirm"><span class="eyebrow copper">REMOVE MEMORY</span><h2>删除“{{ deleteTarget.title }}”？</h2><p>这条知识记录会从当前项目的上下文中移除，来源章节和规划内容不会被删除。</p><div><button @click="deleteTarget = null">取消</button><button class="danger" @click="confirmDelete">删除记录</button></div></section>
     </div>
   </section>

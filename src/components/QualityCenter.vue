@@ -1,5 +1,5 @@
 <template>
-  <div v-if="visible" class="quality-backdrop" @mousedown.self="$emit('close')">
+  <div v-if="visible" v-dialog-escape="() => $emit('close')" class="quality-backdrop" @mousedown.self="$emit('close')">
     <section class="quality-shell" aria-label="创作质量中心">
       <aside class="quality-rail">
         <div class="quality-mark">QC</div>

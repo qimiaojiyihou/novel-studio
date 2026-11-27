@@ -1,5 +1,5 @@
 <template>
-  <div v-if="visible" class="history-backdrop" @mousedown.self="$emit('close')">
+  <div v-if="visible" v-dialog-escape="() => $emit('close')" class="history-backdrop" @mousedown.self="$emit('close')">
     <section class="history-panel" aria-label="生成记录">
       <header class="history-header">
         <div>

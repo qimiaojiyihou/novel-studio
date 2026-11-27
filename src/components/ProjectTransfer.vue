@@ -1,5 +1,5 @@
 <template>
-  <div v-if="visible" class="transfer-backdrop" @mousedown.self="emit('close')">
+  <div v-if="visible" v-dialog-escape="() => !busy && emit('close')" class="transfer-backdrop" @mousedown.self="emit('close')">
     <section class="transfer-panel" role="dialog" aria-modal="true" aria-labelledby="transfer-title">
       <header class="transfer-header">
         <div>

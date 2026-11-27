@@ -1,5 +1,5 @@
 <template>
-  <div class="candidate-history-backdrop" @mousedown.self="emit('close')" @keydown.esc.stop="emit('close')">
+  <div v-dialog-escape="() => emit('close')" class="candidate-history-backdrop" @mousedown.self="emit('close')">
     <section ref="dialogRoot" class="candidate-history" role="dialog" aria-modal="true" aria-labelledby="candidate-history-title" tabindex="-1">
       <header>
         <div><span class="eyebrow">CANDIDATES</span><h2 id="candidate-history-title">本书候选稿</h2><p>查看已保存的候选与历史版本。打开查看不会替换正文。</p></div>

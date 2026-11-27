@@ -1,5 +1,5 @@
 <template>
-  <div class="zhuque-backdrop" @mousedown.self="$emit('close')">
+  <div v-dialog-escape="() => $emit('close')" class="zhuque-backdrop" @mousedown.self="$emit('close')">
     <section class="zhuque-dialog" role="dialog" aria-modal="true" aria-label="朱雀 AI 检测">
       <header>
         <div><span class="zhuque-kicker">章节文本检测</span><h2>朱雀 AI 检测</h2><p>仅发送当前章节正文至腾讯云 EdgeOne 朱雀接口；结果是概率参考，不替代作者判断。</p></div>
