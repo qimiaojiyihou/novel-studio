@@ -53,6 +53,7 @@ export const appService = {
   updateChapter(patch) {
     return electronApi.updateChapter(patch)
   },
+  markChapterManuallyChecked(payload) { return electronApi.markChapterManuallyChecked(toIpcPayload(payload)) },
   getZhuqueDetection(payload) { return electronApi.getZhuqueDetection(payload) },
   addZhuqueApiKey(input) { return electronApi.addZhuqueApiKey(input) },
   selectZhuqueApiKey(id) { return electronApi.selectZhuqueApiKey(id) },

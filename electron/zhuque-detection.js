@@ -85,6 +85,28 @@ export function createZhuqueDetectionService(database, {
     } : null
   }
 
+  function getManualCheck({ projectId, chapterId }) {
+    const { manuscript } = chapter(projectId, chapterId)
+    const currentDigest = manuscript.trim() ? manuscriptDigest(manuscript) : ''
+    const saved = database.prepare('SELECT manuscript_digest, checked_at FROM chapter_manual_detection_checks WHERE chapter_id = ?').get(chapterId)
+    return { currentDigest, checkedAt: saved?.checked_at || null, stale: Boolean(saved && saved.manuscript_digest !== currentDigest) }
+  }
+
+  function markManuallyChecked({ projectId, chapterId, expectedDigest }) {
+    const { manuscript } = chapter(projectId, chapterId)
+    if (!manuscript.trim()) throw new Error('本章正文为空，请先保存正文')
+    if (manuscriptDigest(manuscript) !== expectedDigest) throw new Error('正文已更新，请重新打开检测窗口并核对当前稿')
+    database.prepare(`
+      INSERT INTO chapter_manual_detection_checks (chapter_id, manuscript_digest, checked_at)
+      SELECT id, ?, ? FROM chapters WHERE id = ? AND project_id = ? AND manuscript = ?
+      ON CONFLICT(chapter_id) DO UPDATE SET manuscript_digest = excluded.manuscript_digest, checked_at = excluded.checked_at
+      WHERE chapter_manual_detection_checks.manuscript_digest <> excluded.manuscript_digest
+    `).run(expectedDigest, now(), chapterId, projectId, manuscript)
+    const saved = getManualCheck({ projectId, chapterId })
+    if (saved.currentDigest !== expectedDigest || !saved.checkedAt || saved.stale) throw new Error('正文已更新，请重新打开检测窗口并核对当前稿')
+    return saved
+  }
+
   function requireFreshResult({ projectId, chapterId, expectedDigest }) {
     const result = getResult({ projectId, chapterId })
     if (!result) throw new Error('本章尚无朱雀检测结果，请先检测正文')
@@ -130,5 +152,5 @@ export function createZhuqueDetectionService(database, {
     try { return await request } finally { inFlight.delete(chapterId) }
   }
 
-  return { getResult, requireFreshResult, detect }
+  return { getResult, getManualCheck, markManuallyChecked, requireFreshResult, detect }
 }

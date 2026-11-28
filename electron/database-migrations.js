@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { validateCreativePack } from './creative-pack.js'
 import { creativeUpgradeMigrations } from './creative-upgrade-migrations.js'
 
-export const LATEST_SCHEMA_VERSION = 46
+export const LATEST_SCHEMA_VERSION = 47
 
 function bundledOfficialPack(version = '1.2.0') {
   const directory = version === '1.3.0' ? 'dist' : 'historical'
@@ -1810,6 +1810,16 @@ migrations.push({ version: 46, name: 'antigravity-acp-provider', up(db) {
     DROP TABLE agent_sessions;
     ALTER TABLE agent_sessions_v46 RENAME TO agent_sessions;
     CREATE INDEX agent_sessions_status_idx ON agent_sessions(status, updated_at DESC);
+  `)
+} })
+
+migrations.push({ version: 47, name: 'chapter-manual-detection-checks', up(database) {
+  database.exec(`
+    CREATE TABLE chapter_manual_detection_checks (
+      chapter_id TEXT PRIMARY KEY REFERENCES chapters(id) ON DELETE CASCADE,
+      manuscript_digest TEXT NOT NULL,
+      checked_at TEXT NOT NULL
+    )
   `)
 } })
 

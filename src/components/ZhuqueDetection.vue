@@ -29,11 +29,17 @@
             <span>{{ configured ? '检测只在点击按钮后开始；重新检测会覆盖本章上次结果，不保留历史。' : '请先保存并选择一把密钥，再检测本章。' }}</span>
             <button type="button" :disabled="busy || exporting || !configured" @click="detect">{{ busy ? '处理中…' : result ? '重新检测本章' : '检测本章' }}</button>
           </div>
+          <div class="zhuque-toolbar manual-check">
+            <span role="status">{{ manualCheck?.checkedAt
+              ? (manualCheck.stale ? '上次人工检测后正文已修改' : '本稿已人工检测') + ' · ' + formatDate(manualCheck.checkedAt)
+              : '人工检测仅记录你已核对当前正文。' }}</span>
+            <button type="button" :disabled="marking || !manualCheck?.currentDigest || manuallyChecked" @click="markManuallyChecked">{{ marking ? '保存中…' : manuallyChecked ? '已人工检测' : '标记为已人工检测' }}</button>
+          </div>
           <p v-if="error" class="zhuque-error" role="alert">{{ error }}</p>
           <p v-if="exportMessage" class="zhuque-notice" role="status">{{ exportMessage }}</p>
           <p v-if="busy" class="zhuque-notice" role="status">正在检测本章正文，请稍候…</p>
           <template v-if="result">
-            <div v-if="result.stale" class="zhuque-stale" role="status">正文在这次检测后已修改，以下是旧稿结果。请重新检测本章。</div>
+            <div v-if="result.stale" class="zhuque-stale" role="status">正文在这次检测后已修改，以下朱雀结果对应旧稿。</div>
             <div class="zhuque-result-heading"><h3>检测结果</h3><span>{{ formatDate(result.checkedAt) }}</span></div>
             <div class="zhuque-metrics">
               <div><small>整体风险比例</small><strong>{{ percent(result.ratioConfidence) }}</strong></div>
@@ -74,7 +80,7 @@
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { appService } from '../services/app-service.js'
 import { useCreativeAgent } from '../composables/useCreativeAgent.js'
 const { agentLabel } = useCreativeAgent()
@@ -86,12 +92,24 @@ const props = defineProps({
 })
 defineEmits(['close', 'repair'])
 const loading = ref(true), busy = ref(false), configured = ref(false), result = ref(null), error = ref(''), apiKey = ref(''), keyLabel = ref(''), keys = ref([]), selectedKeyId = ref(null)
+const manualCheck = ref(null), marking = ref(false)
+const manuallyChecked = computed(() => Boolean(manualCheck.value?.checkedAt && !manualCheck.value.stale))
 const exporting = ref(false), exportFormat = ref('txt'), exportMessage = ref('')
 let stopKeyEvents
 const target = () => ({ projectId: props.projectId, chapterId: props.chapterId })
 const percent = (value) => value === null || value === undefined ? '—' : `${(value * 100).toFixed(1)}%`
 const label = (value) => ({ 0: '人类', 1: 'AI', 2: '疑似 AI' })[value] || '未标注'
 const formatDate = (value) => value ? new Date(value).toLocaleString('zh-CN') : ''
+
+async function markManuallyChecked() {
+  if (marking.value || !manualCheck.value?.currentDigest) return
+  marking.value = true
+  error.value = ''
+  try {
+    manualCheck.value = await appService.markChapterManuallyChecked({ ...target(), expectedDigest: manualCheck.value.currentDigest })
+  } catch (cause) { error.value = cause.message || String(cause) }
+  finally { marking.value = false }
+}
 
 async function detect() {
   if (busy.value || exporting.value || !configured.value) return
@@ -157,6 +175,7 @@ onMounted(async () => {
     const status = await appService.getZhuqueDetection(target())
     applyKeyStatus(status)
     result.value = status.result
+    manualCheck.value = status.manualCheck
   } catch (cause) { error.value = cause.message || String(cause) }
   finally { loading.value = false }
 })
@@ -164,6 +183,7 @@ onUnmounted(() => stopKeyEvents?.())
 </script>
 
 <style scoped>
+.manual-check { margin-top: 8px; }
 .zhuque-backdrop{position:fixed;inset:0;z-index:1000;background:rgba(25,43,53,.48);display:grid;place-items:center;padding:24px}
 .zhuque-dialog{width:min(1040px,100%);max-height:min(850px,calc(100vh - 48px));display:flex;flex-direction:column;background:#f8fcfd;border:1px solid #c7dce2;border-radius:20px;box-shadow:0 24px 90px #142e3952;color:#263b44;overflow:hidden}
 .zhuque-dialog header,.zhuque-dialog footer{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;padding:22px 28px;background:#f0f8fa}

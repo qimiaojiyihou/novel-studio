@@ -113,3 +113,38 @@ test('请求期间修改正文时结果保持过期，删除章节时结果随�
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM zhuque_chapter_detections').get().count, 0)
   } finally { database.close() }
 })
+
+test('人工检测按当前正文保存；无密钥可标记，朱雀报告独立保留', async t => {
+  const { database, service } = fixture(async () => success)
+  t.after(() => database.close())
+  const manual = createZhuqueDetectionService(database, {
+    getApiKey: () => assert.fail('人工检测不读取密钥'),
+    fetchImpl: () => assert.fail('人工检测不发送正文'),
+  })
+  const target = { projectId: 'book-a', chapterId: 'chapter-a' }
+  const first = manual.getManualCheck(target)
+  assert.equal(first.checkedAt, null)
+  const mark = { ...target, expectedDigest: first.currentDigest }
+  const saved = manual.markManuallyChecked(mark)
+  assert.ok(saved.checkedAt)
+  assert.equal(saved.stale, false)
+  assert.deepEqual(manual.markManuallyChecked(mark), saved)
+  assert.deepEqual(service.getManualCheck(target), saved)
+  assert.equal(service.getResult(target), null)
+  const ai = await service.detect(target)
+  assert.deepEqual(manual.getManualCheck(target), saved)
+
+  database.prepare("UPDATE chapters SET manuscript='改稿' WHERE id=?").run(target.chapterId)
+  assert.equal(manual.getManualCheck(target).stale, true)
+  assert.throws(() => manual.markManuallyChecked(mark), /正文已更新/)
+  assert.throws(() => manual.markManuallyChecked({ ...mark, projectId: 'book-b' }), /不属于此项目/)
+  assert.equal(manual.getManualCheck({ projectId: 'book-b', chapterId: 'chapter-b' }).checkedAt, null)
+  const latest = manual.getManualCheck(target)
+  assert.equal(manual.markManuallyChecked({ ...target, expectedDigest: latest.currentDigest }).stale, false)
+  assert.deepEqual(service.getResult(target), { ...ai, stale: true })
+  database.prepare("UPDATE chapters SET manuscript=' ' WHERE id=?").run(target.chapterId)
+  assert.equal(manual.getManualCheck(target).currentDigest, '')
+  assert.throws(() => manual.markManuallyChecked({ ...target, expectedDigest: '' }), /正文为空/)
+  database.prepare('DELETE FROM chapters WHERE id=?').run(target.chapterId)
+  assert.equal(database.prepare('SELECT COUNT(*) AS n FROM chapter_manual_detection_checks').get().n, 0)
+})

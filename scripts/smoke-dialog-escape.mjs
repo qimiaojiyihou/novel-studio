@@ -36,8 +36,14 @@ try {
   page.on('pageerror', error => console.error(error))
   await page.setContent('<div id="app"></div><style>.version-backdrop { position:fixed; inset:0; z-index:65 }</style>')
   await page.evaluate(() => {
+    let manualCheck = { currentDigest: 'fixture-digest', checkedAt: null, stale: false }
     window.novelStudio = {
-      getZhuqueDetection: async () => ({ configured: false }),
+      getZhuqueDetection: async () => ({ configured: false, manualCheck }),
+      markChapterManuallyChecked: async ({ expectedDigest }) => {
+        if (expectedDigest !== manualCheck.currentDigest) throw new Error('wrong manuscript')
+        manualCheck = { ...manualCheck, checkedAt: '2026-11-28T00:00:00Z' }
+        return manualCheck
+      },
       onZhuqueKeysChanged: () => () => {},
     }
   })
@@ -51,6 +57,9 @@ try {
   const zhuque = page.getByRole('dialog', { name: '朱雀 AI 检测' })
   await versions.waitFor()
   await page.evaluate(() => { window.fixture.zhuque.value = true })
+  assert.equal(await zhuque.getByRole('button', { name: '检测本章', exact: true }).isDisabled(), true)
+  await zhuque.getByRole('button', { name: '标记为已人工检测' }).click()
+  assert.equal(await zhuque.getByRole('button', { name: '已人工检测', exact: true }).isDisabled(), true)
   await zhuque.getByRole('textbox', { name: '密钥名称' }).focus()
   await page.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
     key: 'Escape', bubbles: true, isComposing: true,
