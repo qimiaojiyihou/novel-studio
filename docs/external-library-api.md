@@ -39,6 +39,19 @@ node scripts/library-client.mjs zhuque:result --input chapter.json
 
 送检时使用应用已配置的朱雀密钥和目标章节的已保存正文。读取返回最近一次检测的比例、分段文本和标签、检测时间、正文摘要及 stale；从未检测时返回 null。修改正文后，先前结果标记为 stale，读取操作本身不会消费检测额度。
 
+### 人工检测与本稿状态
+
+书籍助手用 `zhuque.status`，全库工具用 `zhuque:status`。顶层 `passed` 表示当前正文已完成人工或朱雀检测，`sources` 列出当前稿实际完成的方式（`manual`、`zhuque`）。旧稿报告仍可读取，其 `stale` 为 true。
+
+确认人工核对的正文版本后，用状态中的 `manualCheck.currentDigest` 作为 `expectedDigest`。书籍助手调用 `zhuque.mark-manually-checked`，传 chapterId、expectedDigest、confirm:true 和 reason，并附请求 ID。全库工具的 mark.json 填 projectId、chapterId 和 expectedDigest：
+
+```sh
+node scripts/library-client.mjs zhuque:status --input chapter.json
+node scripts/library-client.mjs zhuque:mark-manually-checked --input mark.json --confirm --request-id manual-check-001
+```
+
+人工标记只在本机记录对应正文版本。再次读取状态即可核对结果。
+
 ## 书籍模型与任务路由
 
 书籍助手用 `book.read` 调用 `models:book-load` 读取当前书的有效模型、独立审稿和所有任务槽位，用 `models:book-options` 查询本机 Agent 的模型及推理强度，用 `book.edit` 调用 `models:book-save` 更新。全库工具支持同名操作，输入中显式提供 projectId。详见书籍助手 references/workflows.md 中的“本书模型与任务路由”。已有全局模型设置仍可通过全库工具管理。

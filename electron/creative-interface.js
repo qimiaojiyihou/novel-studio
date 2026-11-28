@@ -369,10 +369,11 @@ export class CreativeInterface {
       return { requestId: row.request_key, operation: row.operation, status: row.status, result: decodeCreativeReceipt(row.result_json), error: parse(row.error_json) }
     }
     if (operation === 'chapter.get') return this.owned('chapters', input.chapterId, projectId)
-    if (operation === 'zhuque.get') {
+    if (operation === 'zhuque.get' || operation === 'zhuque.status') {
       if (!input.chapterId) fail('INVALID_INPUT', '请指定章节')
       this.owned('chapters', input.chapterId, projectId)
-      return this.zhuque.getResult({ projectId, chapterId: input.chapterId })
+      const target = { projectId, chapterId: input.chapterId }
+      return operation === 'zhuque.status' ? this.zhuque.getStatus(target) : this.zhuque.getResult(target)
     }
     if (operation === 'revisions.list') { this.owned('chapters', input.chapterId, projectId); return this.invoke('revisions:list', input.chapterId) }
     if (operation === 'run.get') { this.owned('agent_runs', input.runId, projectId); return this.reader.getRun(input.runId) }
@@ -405,6 +406,11 @@ export class CreativeInterface {
       this.assertTargetAvailable(projectId,{chapterId:run.chapter_id,target:parse(step?.input_json).target}, { exceptRunId: run.id, skipFinalization: Boolean(parse(run.model_routes_json).finalizationId) })
     }
     const call = (channel, value) => this.invoke(channel, value)
+    if (operation === 'zhuque.mark-manually-checked') {
+      confirmed(input)
+      if (!input.chapterId) fail('INVALID_INPUT', '请指定章节')
+      return this.zhuque.markManuallyChecked(pick(input, ['projectId', 'chapterId', 'expectedDigest']))
+    }
     if (operation === 'references.import' || operation === 'zhuque.detect') {
       confirmed(input)
       if (operation === 'references.import') return call('references:import-document', pick(input, ['projectId','filename','base64','analyzeWith','analysisPreset','modelProfileId']))
@@ -538,5 +544,5 @@ export class CreativeInterface {
 
 const pick = (value, keys) => Object.fromEntries(keys.filter(key => value[key] !== undefined).map(key => [key, value[key]]))
 function confirmed(input) { if (input.confirm !== true || !String(input.reason || input.note || '').trim()) fail('CONFIRMATION_REQUIRED', '正式决定需要 confirm:true 和作者确认说明 reason 或 note') }
-export const READ_OPERATIONS = new Set(['book.catalog','book.read','identity','snapshot','request.get','chapter.get','zhuque.get','revisions.list','runs.list','run.get','run.events','approvals.list','finalization.get','finalization.correction-preview','finalization.manual-preview'])
-export const WRITE_OPERATIONS = new Set(['references.import','zhuque.detect','book.edit','run.start','run.start-inline','run.continue','run.pause','run.cancel','run.resume','run.retry','run.finish','candidate.propose','candidate.resolve','approval.resolve','chapter.create','project.update','chapter.update','chapters.reorder','planning.document.save','planning.entity.create','planning.entity.update','planning.entities.reorder','planning.relationship.create','planning.relationship.update','planning.arc.create','planning.arc.update','planning.arc-beat.create','planning.arc-beat.update','knowledge.item.create','knowledge.item.update','knowledge.items.reorder','knowledge.check.resolve','context.update','prompt.style.save','authoring.sample.save','authoring.protection.save','finalization.start','finalization.act','finalization.correct','finalization.manual'])
+export const READ_OPERATIONS = new Set(['book.catalog','book.read','identity','snapshot','request.get','chapter.get','zhuque.get','zhuque.status','revisions.list','runs.list','run.get','run.events','approvals.list','finalization.get','finalization.correction-preview','finalization.manual-preview'])
+export const WRITE_OPERATIONS = new Set(['references.import','zhuque.detect','zhuque.mark-manually-checked','book.edit','run.start','run.start-inline','run.continue','run.pause','run.cancel','run.resume','run.retry','run.finish','candidate.propose','candidate.resolve','approval.resolve','chapter.create','project.update','chapter.update','chapters.reorder','planning.document.save','planning.entity.create','planning.entity.update','planning.entities.reorder','planning.relationship.create','planning.relationship.update','planning.arc.create','planning.arc.update','planning.arc-beat.create','planning.arc-beat.update','knowledge.item.create','knowledge.item.update','knowledge.items.reorder','knowledge.check.resolve','context.update','prompt.style.save','authoring.sample.save','authoring.protection.save','finalization.start','finalization.act','finalization.correct','finalization.manual'])
