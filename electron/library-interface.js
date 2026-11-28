@@ -29,7 +29,7 @@ agent:confirm-candidate agent:collaborative-review agent:reject-candidate agent:
 chapter:finalize-start chapter:manual-confirm chapter:amendment-confirm chapter:finalize-confirm
 generation:start generation:retry generation:cancel quality:preflight quality:review quality:repair quality:human-review
 benchmark:start benchmark:pause benchmark:resume benchmark:cancel
-zhuque:key-add zhuque:key-select zhuque:key-remove zhuque:detect zhuque:export
+zhuque:key-add zhuque:key-select zhuque:key-remove zhuque:detect zhuque:mark-manually-checked zhuque:export
 reader:save reader:book-save reader:publish reader:access reader:account reader:unpublish storage:history-cleanup-save`
 export const libraryOperations = new Map()
 for (const [kind, names] of [['read', reads], ['write', writes]]) {

@@ -38,7 +38,11 @@ try {
   await page.evaluate(() => {
     let manualCheck = { currentDigest: 'fixture-digest', checkedAt: null, stale: false }
     window.novelStudio = {
-      getZhuqueDetection: async () => ({ configured: false, manualCheck }),
+      getZhuqueDetection: async () => ({
+        configured: false, manualCheck, passed: Boolean(manualCheck.checkedAt),
+        sources: manualCheck.checkedAt ? ['manual'] : [],
+        result: { stale: true, checkedAt: '2026-11-27T00:00:00Z' },
+      }),
       markChapterManuallyChecked: async ({ expectedDigest }) => {
         if (expectedDigest !== manualCheck.currentDigest) throw new Error('wrong manuscript')
         manualCheck = { ...manualCheck, checkedAt: '2026-11-28T00:00:00Z' }
@@ -57,9 +61,11 @@ try {
   const zhuque = page.getByRole('dialog', { name: '朱雀 AI 检测' })
   await versions.waitFor()
   await page.evaluate(() => { window.fixture.zhuque.value = true })
-  assert.equal(await zhuque.getByRole('button', { name: '检测本章', exact: true }).isDisabled(), true)
+  assert.equal(await zhuque.getByRole('button', { name: '重新运行朱雀检测', exact: true }).isDisabled(), true)
   await zhuque.getByRole('button', { name: '标记为已人工检测' }).click()
-  assert.equal(await zhuque.getByRole('button', { name: '已人工检测', exact: true }).isDisabled(), true)
+  await zhuque.getByText('本稿检测已通过', { exact: true }).waitFor()
+  await zhuque.getByRole('heading', { name: '朱雀检测结果（旧稿）' }).waitFor()
+  assert.equal(await zhuque.getByRole('button', { name: '标记为已人工检测' }).count(), 0)
   await zhuque.getByRole('textbox', { name: '密钥名称' }).focus()
   await page.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
     key: 'Escape', bubbles: true, isComposing: true,

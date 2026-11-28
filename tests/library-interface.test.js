@@ -32,6 +32,8 @@ test('library control is credential-isolated, refuses unlisted actions, and pers
     assert.equal(res.status, 401)
   }
   const catalog = await invoke({ operation: 'catalog' })
+  assert.equal(catalog['zhuque:mark-manually-checked'], 'write')
+  assert.equal(catalog['zhuque:status'], 'read')
   assert.equal(catalog['projects:list'], 'read')
   assert.equal(catalog['project:create'], 'write')
   await assert.rejects(invoke({ operation: 'window:close-response' }), { code: 'UNKNOWN_OPERATION' })

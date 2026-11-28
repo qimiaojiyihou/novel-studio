@@ -92,6 +92,15 @@ export function createZhuqueDetectionService(database, {
     return { currentDigest, checkedAt: saved?.checked_at || null, stale: Boolean(saved && saved.manuscript_digest !== currentDigest) }
   }
 
+  function getStatus(target) {
+    const result = getResult(target)
+    const manualCheck = getManualCheck(target)
+    const sources = []
+    if (manualCheck.checkedAt && !manualCheck.stale) sources.push('manual')
+    if (result && !result.stale) sources.push('zhuque')
+    return { passed: sources.length > 0, sources, manualCheck, result }
+  }
+
   function markManuallyChecked({ projectId, chapterId, expectedDigest }) {
     const { manuscript } = chapter(projectId, chapterId)
     if (!manuscript.trim()) throw new Error('本章正文为空，请先保存正文')
@@ -152,5 +161,5 @@ export function createZhuqueDetectionService(database, {
     try { return await request } finally { inFlight.delete(chapterId) }
   }
 
-  return { getResult, getManualCheck, markManuallyChecked, requireFreshResult, detect }
+  return { getStatus, getResult, getManualCheck, markManuallyChecked, requireFreshResult, detect }
 }

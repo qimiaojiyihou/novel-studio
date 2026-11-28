@@ -117,6 +117,46 @@ test('bound author reads only its own Zhuque result and sees source staleness af
   assert.equal((await f.call(0,'zhuque.get',{chapterId})).stale,true)
 })
 
+test('book clients share one current-manuscript pass across manual and Zhuque checks', async t => {
+  const f = setup(t)
+  const chapterId = f.a.chapters[0].id
+  const target = { chapterId }
+  const status = () => f.call(0, 'zhuque.status', target)
+  f.workspace.updateChapter({ id: chapterId, manuscript: '第一版。' })
+  const pending = await status()
+  assert.equal(pending.passed, false)
+  const input = { chapterId, expectedDigest: pending.manualCheck.currentDigest, confirm: true, reason: '作者已人工核对本稿' }
+  const mark = 'zhuque.mark-manually-checked'
+  await assert.rejects(f.call(1, mark, input, 'other-book'), { code: 'PROJECT_MISMATCH' })
+  await assert.rejects(f.call(0, mark, { ...input, confirm: false }, 'no-confirm'), { code: 'CONFIRMATION_REQUIRED' })
+  const saved = await f.call(0, mark, input, 'manual-first')
+  assert.deepEqual(await f.call(0, mark, input, 'manual-first'), saved)
+  assert.equal((await status()).passed, true)
+  assert.deepEqual((await status()).sources, ['manual'])
+  assert.equal(await f.call(0, 'zhuque.get', target), null)
+
+  const detector = createZhuqueDetectionService(f.db, {
+    getApiKey: () => 'fixture',
+    fetchImpl: async () => ({ ok: true, json: async () => ({ status: 'success', ratio_confidence: 1 }) }),
+  })
+  await detector.detect({ projectId: f.a.project.id, chapterId })
+  assert.deepEqual((await status()).sources, ['manual', 'zhuque'])
+  f.workspace.updateChapter({ id: chapterId, manuscript: '第二版。' })
+  assert.equal((await status()).passed, false)
+  await assert.rejects(f.call(0, mark, input, 'stale-manual'), /正文已更新/)
+  await detector.detect({ projectId: f.a.project.id, chapterId })
+  const automated = await status()
+  assert.equal(automated.passed, true)
+  assert.deepEqual(automated.sources, ['zhuque'])
+  assert.equal(automated.manualCheck.stale, true)
+  f.workspace.updateChapter({ id: chapterId, manuscript: '第三版。' })
+  await f.call(0, mark, { ...input, expectedDigest: (await status()).manualCheck.currentDigest }, 'manual-third')
+  const latest = await status()
+  assert.equal(latest.passed, true)
+  assert.deepEqual(latest.sources, ['manual'])
+  assert.equal(latest.result.stale, true)
+})
+
 test('two book clients interleave model turns, keep fixed identities across UI switching, and isolate events and approvals',async t=>{
   const f=setup(t), before=creativeDigest(readCreativeSnapshot(f.db,f.a.project.id))
   await f.call(0,'snapshot')

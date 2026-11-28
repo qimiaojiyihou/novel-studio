@@ -2721,8 +2721,7 @@ function registerIpc() {
   ipcMain.handle('chapter:update', (_event, patch) => updateChapter(patch))
   ipcMain.handle('zhuque:status', (_event, payload) => ({
     ...getZhuqueKeysStatus(),
-    result: zhuqueDetection().getResult(payload),
-    manualCheck: zhuqueDetection().getManualCheck(payload),
+    ...zhuqueDetection().getStatus(payload),
   }))
   ipcMain.handle('zhuque:mark-manually-checked', (_event, payload) => zhuqueDetection().markManuallyChecked(payload))
   const publishZhuqueKeys = (status) => {
