@@ -2722,7 +2722,9 @@ function registerIpc() {
   ipcMain.handle('zhuque:status', (_event, payload) => ({
     ...getZhuqueKeysStatus(),
     result: zhuqueDetection().getResult(payload),
+    manualCheck: zhuqueDetection().getManualCheck(payload),
   }))
+  ipcMain.handle('zhuque:mark-manually-checked', (_event, payload) => zhuqueDetection().markManuallyChecked(payload))
   const publishZhuqueKeys = (status) => {
     for (const window of BrowserWindow.getAllWindows()) window.webContents.send('zhuque:keys-changed', status)
     return status

@@ -55,6 +55,7 @@ contextBridge.exposeInMainWorld('novelStudio', {
   importProjectFile: () => ipcRenderer.invoke('project:import-file'),
   createChapter: (input) => ipcRenderer.invoke('chapter:create', input),
   updateChapter: (patch) => ipcRenderer.invoke('chapter:update', patch),
+  markChapterManuallyChecked: (payload) => ipcRenderer.invoke('zhuque:mark-manually-checked', payload),
   getZhuqueDetection: (payload) => ipcRenderer.invoke('zhuque:status', payload),
   addZhuqueApiKey: (input) => ipcRenderer.invoke('zhuque:key-add', input),
   selectZhuqueApiKey: (id) => ipcRenderer.invoke('zhuque:key-select', id),
