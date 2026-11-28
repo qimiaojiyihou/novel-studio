@@ -61,6 +61,8 @@ try {
   const zhuque = page.getByRole('dialog', { name: '朱雀 AI 检测' })
   await versions.waitFor()
   await page.evaluate(() => { window.fixture.zhuque.value = true })
+  await zhuque.getByText('旧稿检测报告', { exact: true }).waitFor()
+  await zhuque.getByText('正文在此次朱雀检测后已修改，以下结果对应修改前的正文。', { exact: true }).waitFor()
   assert.equal(await zhuque.getByRole('button', { name: '重新运行朱雀检测', exact: true }).isDisabled(), true)
   await zhuque.getByRole('button', { name: '标记为已人工检测' }).click()
   await zhuque.getByText('本稿检测已通过', { exact: true }).waitFor()
