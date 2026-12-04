@@ -562,3 +562,17 @@ test('book model routing round-trips through the external API and applies only t
   const switched = await patch({ stageModels: { repair: 'antigravity' } }, 'book-models-switch')
   assert.equal(switched.stageAgentSettings.repair, undefined)
 })
+
+test('书籍接口保留规划起稿参数并为旧稿开启隔离新运行', async t => {
+  const f = setup(t)
+  const chapterId = f.a.chapters[0].id
+  f.workspace.updateChapter({ id: chapterId, manuscript: '旧正文独有内容' })
+  const result = await f.call(0, 'run.start-inline', { task: 'chapter', intent: 'rewrite', sourceMode: 'plan', chapterId, target: { kind: 'manuscript', targetId: chapterId } }, 'plan-entry-0001')
+  const run = await f.call(0, 'run.get', { runId: result.id })
+  assert.equal(run.steps[0].input.sourceMode, 'plan')
+  assert.equal(run.steps[0].input.intent, 'draft')
+  await waitFor(() => f.calls.length === 1)
+  f.gates.get(run.id)()
+  await waitFor(() => f.repository.getRun(run.id).status === 'waiting_confirmation')
+  assert.equal(f.workspace.loadWorkspace(f.a.project.id).chapters.find(chapter => chapter.id === chapterId).manuscript, '旧正文独有内容')
+})

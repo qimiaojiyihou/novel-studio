@@ -160,3 +160,20 @@ test('source digest ignores repository timestamps but detects creative fact chan
   assert.equal(stableDigest(stableSourceValue(original)), stableDigest(stableSourceValue(metadataOnly)))
   assert.notEqual(stableDigest(stableSourceValue(original)), stableDigest(stableSourceValue(changedFact)))
 })
+
+test('规划起稿的 Agent 镜像隔离目标章正文及已接受的本章状态', () => {
+  const baseDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'novel-plan-mirror-'))
+  try {
+    const workspace = { project: { id: 'p', title: '旧站', style: '冷静' }, chapters: [{ id: 'c', chapter_no: 5, title: '新章', manuscript: '旧正文独有细节', card: { goal: '取得钥匙' }, scenePlan: {} }] }
+    const agentRun = { id: 'draft-run', chapterId: 'c', currentStepId: 's', steps: [{ id: 's', task: 'chapter', input: { sourceMode: 'plan' } }] }
+    const mirror = createCodexProjectMirror({ baseDirectory, agentRun, workspace, knowledgeCenter: { stateSnapshots: [
+      { chapterNo: 5, payload: { summary: '旧章状态独有内容' } }, { chapterNo: 4, payload: { summary: '前章线索' } },
+    ] } })
+    assert.equal(mirror.workspaceRoot, mirror.root)
+    assert.equal(readMirrorText(mirror.root, 'chapter/manuscript.md'), '')
+    const states = readMirrorText(mirror.root, 'project/continuity.json')
+    assert.doesNotMatch(states, /旧章状态独有内容/)
+    assert.match(states, /前章线索/)
+    assert.match(readMirrorText(mirror.root, 'chapter/card.json'), /取得钥匙/)
+  } finally { fs.rmSync(baseDirectory, { recursive: true, force: true }) }
+})

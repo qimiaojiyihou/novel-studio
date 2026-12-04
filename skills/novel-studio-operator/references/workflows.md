@@ -99,6 +99,8 @@ snapshot 的规划条目可能含 `content_json`、`data_json`；解析后阅读
 
 ## 4. 规划与整卡
 
+按已确认规划从头生成章节候选时，在 `run.start-inline` 的输入中使用 `task:"chapter"`、`target.kind:"manuscript"` 和 `sourceMode:"plan"`，并指定 chapterId、target.targetId。该模式独立创建会话，不读取目标章当前正文和旧候选，保留相关规划与前章连续性。`freshStart:true` 只创建新会话；若使用 `intent:"rewrite"` 且未指定 `sourceMode:"plan"`，仍会基于当前正文重写。选区改稿继续使用 `task:"rewrite"` 和 `target.kind:"manuscript_selection"`。
+
 新书规划缺少对象时，先建立正式对象并保存返回 ID。每项都是写操作，需要稳定 request-id、`confirm:true` 和记录用户要求的 `reason`：
 
 | 操作 | 主要 input | 返回值用途 |

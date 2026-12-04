@@ -331,7 +331,7 @@ export function createContextRepository(database, { now = () => new Date().toISO
     const budget = profile.contextBudgetUnlimited ? null : profile.maxContextChars
     const pack = database.prepare('SELECT pack_version FROM project_pack_bindings WHERE project_id = ?').get(projectId)
     const contextOptions = { ...input, budget, draftKnowledgeLimit: profile.knowledgeLimit }
-    if (input.localRevision || input.creativePackVersion === '1.3.0' || (!input.creativePackVersion && pack?.pack_version === '1.3.0')) return buildCreativeContext(database, contextOptions)
+    if (input.sourceMode === 'plan' || input.localRevision || input.creativePackVersion === '1.3.0' || (!input.creativePackVersion && pack?.pack_version === '1.3.0')) return buildCreativeContext(database, contextOptions)
     const chapter = (input.chapterId && database.prepare('SELECT * FROM chapters WHERE project_id=? AND id=?').get(projectId, input.chapterId))
       || database.prepare('SELECT * FROM chapters WHERE project_id=? ORDER BY chapter_no LIMIT 1').get(projectId)
     if (!chapter) throw new Error('项目中还没有章节')
@@ -380,7 +380,7 @@ export function createContextRepository(database, { now = () => new Date().toISO
       `当前章节：第 ${chapter.chapter_no} 章《${chapter.title}》`,
       `章节卡：${JSON.stringify(card)}`,
       `场景计划：${chapter.scene_plan || '暂无'}`,
-      !(input.task === 'chapter' && input.intent === 'rewrite') && cleanText(chapter.manuscript) ? budget === null ? `当前正文：${chapter.manuscript}`
+      !(input.task === 'chapter' && (input.intent === 'rewrite' || input.sourceMode === 'plan')) && cleanText(chapter.manuscript) ? budget === null ? `当前正文：${chapter.manuscript}`
         : `当前正文尾部：${excerpt(chapter.manuscript, Math.min(5000, Math.floor(budget * 0.18)))}` : '',
     ].filter(Boolean).join('\n'))
     append('已确认故事规划', planningExcerpt)

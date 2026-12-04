@@ -187,6 +187,13 @@ function addDraftSources(db, project, chapter, planning, input, { add, deduper, 
   if (budget === null) for (const item of named) deduper.addEntity(item.row, item.view)
 
   const knowledge = db.prepare("SELECT * FROM knowledge_items WHERE project_id=? AND status='open' ORDER BY position,id").all(project.id)
+    .filter(row => {
+      if (input.sourceMode !== 'plan') return true
+      if (row.source_type === 'chapter' && row.source_id === `chapter:${chapter.id}`) return false
+      if (row.source_type !== 'ai' || !row.source_id) return true
+      const candidate = db.prepare('SELECT chapter_id FROM knowledge_item_candidates WHERE id=?').get(row.source_id)
+      return candidate?.chapter_id !== chapter.id
+    })
     .map(row => {
       const value = knowledgeValue(row)
       return { row, value, relevance: scope.knowledge(row, value, entityIds) }

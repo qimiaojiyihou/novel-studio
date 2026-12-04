@@ -432,3 +432,26 @@ test('whole-chapter rewrite recalls earlier chapters only and keeps the full sou
     assert.ok(!repository.buildGenerationContext({ ...input, creativePackVersion: '1.2.0' }).text.includes(chapter.manuscript))
   } finally { database.close() }
 })
+
+test('从规划起稿不发送已有正文，重写和选区改稿仍能读取原稿', () => {
+  const { database, repository } = setup()
+  database.prepare("UPDATE chapters SET manuscript=? WHERE id='chapter-5'").run('旧稿独有的微波炉八块钱')
+  const input = { projectId: 'project-1', chapterId: 'chapter-5', task: 'chapter', intent: 'draft', sourceMode: 'plan' }
+  const context = repository.buildGenerationContext(input)
+  assert.doesNotMatch(context.text, /旧稿独有的微波炉八块钱/)
+  assert.match(context.text, /蓝色钥匙/)
+  const legacy = repository.buildGenerationContext({ ...input, creativePackVersion: '1.2.0' })
+  assert.doesNotMatch(legacy.text, /旧稿独有的微波炉八块钱/)
+  const chapter = { id: 'chapter-5', title: '午夜门锁', manuscript: '旧稿独有的微波炉八块钱', card: { goal: '使用蓝色钥匙' } }
+  const common = { project: { id: 'project-1', title: '旧车站', style: '冷静写实' }, chapter, longContext: context, promptContext: { creativePack: { prompt: { request: '原稿用于核对关键事实' } } } }
+  const plan = compilePrompt({ ...common, ...input })
+  const planText = JSON.stringify(plan.messages)
+  assert.doesNotMatch(planText, /旧稿独有的微波炉八块钱|原稿用于核对关键事实/)
+  assert.match(planText, /蓝色钥匙/)
+  assert.match(planText, /冷静写实/)
+  const rewrite = compilePrompt({ ...common, task: 'chapter', intent: 'rewrite' })
+  assert.match(JSON.stringify(rewrite.messages), /旧稿独有的微波炉八块钱/)
+  const selection = compilePrompt({ ...common, task: 'rewrite', selectedText: '微波炉八块钱' })
+  assert.match(JSON.stringify(selection.messages), /微波炉八块钱/)
+  database.close()
+})

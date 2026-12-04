@@ -200,7 +200,7 @@
             </div>
             <div class="editor-generation-actions" aria-label="正文生成">
               <select v-model="generationIntent" class="generation-intent" aria-label="正文生成方式" :disabled="taskIsRunning()">
-                <option v-if="!editorText.trim()" value="draft">生成首稿</option>
+                <option value="draft">{{ editorText.trim() ? '从规划起稿' : '生成首稿' }}</option>
                 <option v-if="editorText.trim()" value="continue">从光标续写</option>
                 <option v-if="editorText.trim()" value="rewrite">{{ isShortStory ? '整篇重写' : '整章重写' }}</option>
               </select>
@@ -952,7 +952,7 @@ const selectionToolsStyle = computed(() => ({
   left: `${selectionTools.left || 50}%`,
   top: `${selectionTools.bottom || 23}px`,
 }))
-const generationIntentLabel = computed(() => ({ draft: '生成首稿', continue: '从光标续写', rewrite: isShortStory.value ? '整篇重写' : '整章重写' }[generationIntent.value] || '生成正文'))
+const generationIntentLabel = computed(() => ({ draft: editorText.value.trim() ? '从规划起稿' : '生成首稿', continue: '从光标续写', rewrite: isShortStory.value ? '整篇重写' : '整章重写' }[generationIntent.value] || '生成正文'))
 const defaultExecutionMode = computed(() => projectExecutionMode(project))
 const inlineCurrentDraftDigest = computed(() => inlineBindings.get(inlineRunId.value)?.getDraftDigest?.() || inlineDraftDigest.value)
 const inlineCurrentDraftValue = computed(() => inlineBindings.get(inlineRunId.value)?.getDraftValue?.())
@@ -1976,6 +1976,7 @@ async function runCreativeTask(task, mode = defaultExecutionMode.value) {
         chapterId: activeChapter.value.id,
         task,
         intent,
+        sourceMode: task === 'chapter' && intent === 'draft' ? 'plan' : '',
         target,
         instruction: instruction.value,
         targetLength: task === 'chapter' ? chapterTargetLength.value : 0,
@@ -2144,7 +2145,7 @@ async function runGeneration(task) {
     const intent = task === 'chapter' ? generationIntent.value : 'draft'
     const insertionOffset = Math.max(0, Math.min(cursorOffset.value, originalManuscript.length))
     if (task === 'chapter') {
-      const readiness = await appService.qualityPreflight({ projectId: project.id, chapterId: activeChapter.value.id, intent, cursorOffset: insertionOffset })
+      const readiness = await appService.qualityPreflight({ projectId: project.id, chapterId: activeChapter.value.id, intent, sourceMode: intent === 'draft' ? 'plan' : '', cursorOffset: insertionOffset })
       if (readiness.blocked) {
         showToast(`生成已暂停：${readiness.technicalErrors.map((item) => item.detail || item.label).join('；')}`)
         return
@@ -2154,6 +2155,7 @@ async function runGeneration(task) {
     const result = await executeGeneration({
       task,
       intent,
+      sourceMode: task === 'chapter' && intent === 'draft' ? 'plan' : '',
       cursorOffset: insertionOffset,
       promptProfile: task === 'chapter' ? chapterPromptProfile.value : '',
       projectId: project.id,
