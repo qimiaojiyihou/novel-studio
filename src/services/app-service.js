@@ -374,6 +374,15 @@ export const appService = {
   listGenerationRecords(payload) {
     return electronApi.listGenerationRecords(payload)
   },
+  getGenerationUsageSummary(payload) {
+    return electronApi.getGenerationUsageSummary ? electronApi.getGenerationUsageSummary(payload) : Promise.resolve(null)
+  },
+  getZhuqueDetection(payload) {
+    return electronApi.getZhuqueDetection ? electronApi.getZhuqueDetection(payload) : Promise.resolve(null)
+  },
+  listProtections(payload) {
+    return electronApi.listProtections ? electronApi.listProtections(payload) : Promise.resolve([])
+  },
   qualityPreflight(payload) {
     return electronApi.qualityPreflight(payload)
   },

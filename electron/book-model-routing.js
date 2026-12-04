@@ -1,5 +1,6 @@
 import { projectAgents, projectAgentProvider } from './project-agent.js'
-import { isTaskAgent } from './task-agent-profiles.js'
+import { isTaskAgent, taskAgentProfileId, taskAgentProviderName } from './task-agent-profiles.js'
+import { agentProviderModel, agentProviderReasoningEffort } from './agent-gateway-router.js'
 import { collaborativeAgentProvider, COLLABORATIVE_STAGES } from './collaborative-writing.js'
 
 // Only model choices are book preferences. Credentials and executable paths belong to the installation.
@@ -23,10 +24,20 @@ export function effectiveModelSettings(project, settings) {
   const { routes, agentSettings = {}, reviewerProfileId = '' } = bookRouting(project)
   const profiles = settings.profiles.map(p => {
     if (!isTaskAgent(p.provider)) return p
-    const codex = p.provider === 'codex'
-    return { ...p, model: agentSettings[codex ? 'model' : 'antigravityModel'] ?? p.model,
-      settings: { ...p.settings, reasoningEffort: agentSettings[codex ? 'reasoningEffort' : 'antigravityReasoningEffort'] ?? p.settings?.reasoningEffort,
-        ...(codex && agentSettings.fastMode !== undefined ? { fastMode: agentSettings.fastMode } : {}) } }
+    const agent = taskAgentProviderName(p.provider)
+    const modelOverride = agentProviderModel(agentSettings, agent)
+    const effortOverride = agentProviderReasoningEffort(agentSettings, agent)
+    const hasModelOverride = Object.hasOwn(agentSettings, { codex: 'model', antigravity: 'antigravityModel', claude: 'claudeModel', grok: 'grokModel', qoder: 'qoderModel' }[agent])
+    const hasEffortOverride = Object.hasOwn(agentSettings, { codex: 'reasoningEffort', antigravity: 'antigravityReasoningEffort', claude: 'claudeReasoningEffort', grok: 'grokReasoningEffort' }[agent] || '')
+    return {
+      ...p,
+      model: hasModelOverride ? modelOverride : p.model,
+      settings: {
+        ...p.settings,
+        ...(hasEffortOverride ? { reasoningEffort: effortOverride } : {}),
+        ...(agent === 'codex' && agentSettings.fastMode !== undefined ? { fastMode: agentSettings.fastMode } : {}),
+      },
+    }
   })
   const effectiveRoutes = { ...settings.routes, ...routes }
   return { profiles, routes: effectiveRoutes, reviewerProfileId: reviewerProfileId || effectiveRoutes.quality_review || '' }
@@ -57,7 +68,7 @@ export function bookModelRepository(db, globalModels, globalAgent) {
     const p = get(projectId), defaults = effectiveAgentSettings(p, globalAgent())
     const { profiles, routes, reviewerProfileId } = effectiveModelSettings(p, globalModels())
     const prefs = JSON.parse(p.creative_preferences_json)
-    const defaultStageAgent = defaults.agentProvider === 'antigravity' ? 'antigravity' : 'codex'
+    const defaultStageAgent = defaults.agentProvider === 'grok' ? 'grok-build' : (defaults.agentProvider || 'codex')
     const stageModels = Object.fromEntries(COLLABORATIVE_STAGES.map(({ id }) => [id, prefs.collaborativeModels?.[id] || defaultStageAgent]))
     return { projectId, stageModels, stageAgentSettings: prefs.collaborativeAgentSettings || {}, executionMode: p.default_execution_mode, agentProvider: defaults.agentProvider,
       agentSettings: Object.fromEntries(modelKeys.filter(key => defaults[key] !== undefined).map(key => [key, defaults[key]])),
@@ -91,13 +102,14 @@ export function bookModelRepository(db, globalModels, globalAgent) {
     if (patch.applyToTaskRoutes !== undefined && typeof patch.applyToTaskRoutes !== 'boolean') throw new Error('applyToTaskRoutes 需要布尔值')
     if (patch.applyToTaskRoutes) {
       const provider = prefs.agentProvider || globalAgent().agentProvider
-      if (!isTaskAgent(provider)) throw new Error('全部任务路由支持 Codex 或 Antigravity')
-      const id = 'agent:' + provider
+      const id = taskAgentProfileId(provider)
+      if (!id) throw new Error('全部任务路由仅支持已注册的创作 Agent')
       checkProfile(id)
+      const stageId = provider === 'grok' ? 'grok-build' : provider
       mode = patch.executionMode ?? 'codex'
       routing.routes = Object.fromEntries(Object.keys(global.routes).map(task => [task, id]))
       routing.reviewerProfileId = id
-      prefs.collaborativeModels = Object.fromEntries(COLLABORATIVE_STAGES.map(({ id }) => [id, provider]))
+      prefs.collaborativeModels = Object.fromEntries(COLLABORATIVE_STAGES.map(({ id: stageKey }) => [stageKey, stageId]))
       // Empty stage overrides inherit the book's model and effort at the next launch.
       prefs.collaborativeAgentSettings = {}
     }

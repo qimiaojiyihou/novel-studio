@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { createZstdDecompress } from 'node:zlib'
+import * as zlib from 'node:zlib'
 
 const SETTING = 'automatic_task_history_cleanup'
 const DAY = 86_400_000
@@ -53,7 +53,11 @@ function sessionOwners(database) {
 
 async function readSessionMeta(file) {
   const source = fs.createReadStream(file, { highWaterMark: 16 * 1024 })
-  const stream = file.endsWith('.zst') ? source.pipe(createZstdDecompress()) : source
+  if (file.endsWith('.zst') && typeof zlib.createZstdDecompress !== 'function') {
+    source.destroy()
+    return null
+  }
+  const stream = file.endsWith('.zst') ? source.pipe(zlib.createZstdDecompress()) : source
   // pipe does not forward source errors to the decompressor.
   const forwardError = error => stream.destroy(error)
   if (stream !== source) source.on('error', forwardError)
@@ -123,4 +127,73 @@ export async function cleanAutomaticTaskHistory(database, { codexHome, retention
     }
   }
   return result
+}
+
+// 统一回收多 Agent 遗留的临时分场目录与过期受控镜像，保护活跃/待确认运行
+export function cleanStaleAgentArtifacts({
+  tmpDir = '',
+  mirrorsRoot = '',
+  database = null,
+  maxTempAgeMs = 6 * 3600 * 1000,
+  retentionDays = 10,
+  now = Date.now(),
+  limit = 100,
+  dryRun = false,
+} = {}) {
+  const summary = {
+    tempScanned: 0,
+    tempRemoved: 0,
+    mirrorsScanned: 0,
+    mirrorsRemoved: 0,
+    errors: 0,
+    dryRun,
+  }
+  if (tmpDir && fs.existsSync(tmpDir)) {
+    const cutoff = now - Math.max(60_000, Number(maxTempAgeMs) || 6 * 3600 * 1000)
+    for (const entry of fs.readdirSync(tmpDir, { withFileTypes: true })) {
+      if (!entry.name.startsWith('novel-scene-session-') || entry.isSymbolicLink() || !entry.isDirectory()) continue
+      summary.tempScanned += 1
+      if (summary.tempRemoved >= limit) break
+      const target = path.join(tmpDir, entry.name)
+      try {
+        const stat = fs.lstatSync(target)
+        if (stat.isSymbolicLink() || !stat.isDirectory() || stat.mtimeMs >= cutoff) continue
+        if (!dryRun) fs.rmSync(target, { recursive: true, force: true })
+        summary.tempRemoved += 1
+      } catch {
+        summary.errors += 1
+      }
+    }
+  }
+  if (mirrorsRoot && fs.existsSync(mirrorsRoot)) {
+    const cutoff = now - Math.max(1, Number(retentionDays) || 10) * DAY
+    const activeRunStmt = database
+      ? database.prepare(`
+        SELECT status, updated_at,
+          EXISTS(SELECT 1 FROM agent_candidates WHERE run_id = agent_runs.id AND status = 'pending') AS pending_candidates
+        FROM agent_runs WHERE id = ?
+      `)
+      : null
+    for (const entry of fs.readdirSync(mirrorsRoot, { withFileTypes: true })) {
+      if (entry.isSymbolicLink() || !entry.isDirectory()) continue
+      summary.mirrorsScanned += 1
+      if (summary.mirrorsRemoved >= limit) break
+      const target = path.join(mirrorsRoot, entry.name)
+      try {
+        const stat = fs.lstatSync(target)
+        if (stat.isSymbolicLink() || !stat.isDirectory() || stat.mtimeMs >= cutoff) continue
+        if (activeRunStmt) {
+          const run = activeRunStmt.get(entry.name)
+          if (run && (!['completed', 'cancelled', 'failed'].includes(run.status) || run.pending_candidates || Date.parse(run.updated_at) >= cutoff)) {
+            continue
+          }
+        }
+        if (!dryRun) fs.rmSync(target, { recursive: true, force: true })
+        summary.mirrorsRemoved += 1
+      } catch {
+        summary.errors += 1
+      }
+    }
+  }
+  return summary
 }

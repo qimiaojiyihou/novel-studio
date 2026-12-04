@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { validateCreativePack } from './creative-pack.js'
 import { creativeUpgradeMigrations } from './creative-upgrade-migrations.js'
 
-export const LATEST_SCHEMA_VERSION = 47
+export const LATEST_SCHEMA_VERSION = 48
 
 function bundledOfficialPack(version = '1.2.0') {
   const directory = version === '1.3.0' ? 'dist' : 'historical'
@@ -1820,6 +1820,54 @@ migrations.push({ version: 47, name: 'chapter-manual-detection-checks', up(datab
       manuscript_digest TEXT NOT NULL,
       checked_at TEXT NOT NULL
     )
+  `)
+} })
+
+migrations.push({ version: 48, name: 'world-ledger-paragraph-index-and-usage-metrics', up(database) {
+  database.exec(`
+    CREATE TABLE chapter_world_states (
+      chapter_id TEXT PRIMARY KEY REFERENCES chapters(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      chapter_no INTEGER NOT NULL,
+      ledger_json TEXT NOT NULL DEFAULT '{}',
+      source_digest TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX chapter_world_states_project_no ON chapter_world_states(project_id, chapter_no);
+
+    CREATE TABLE chapter_paragraphs (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+      chapter_no INTEGER NOT NULL,
+      paragraph_index INTEGER NOT NULL,
+      text TEXT NOT NULL,
+      char_count INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX chapter_paragraphs_project_ch ON chapter_paragraphs(project_id, chapter_no, paragraph_index);
+    CREATE INDEX chapter_paragraphs_chapter ON chapter_paragraphs(chapter_id);
+
+    CREATE TABLE chapter_paragraph_terms (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+      chapter_no INTEGER NOT NULL,
+      paragraph_id TEXT NOT NULL REFERENCES chapter_paragraphs(id) ON DELETE CASCADE,
+      term TEXT NOT NULL,
+      tf INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY(paragraph_id, term)
+    );
+    CREATE INDEX chapter_paragraph_terms_lookup ON chapter_paragraph_terms(project_id, term, chapter_no);
+    CREATE INDEX chapter_paragraph_terms_chapter ON chapter_paragraph_terms(chapter_id);
+
+    CREATE INDEX IF NOT EXISTS creative_dependencies_project_target ON creative_dependencies(project_id, target_key);
+    CREATE INDEX IF NOT EXISTS creative_dependencies_artifact ON creative_dependencies(artifact_kind, artifact_id);
+
+    ALTER TABLE generation_records ADD COLUMN prompt_tokens INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE generation_records ADD COLUMN completion_tokens INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE generation_records ADD COLUMN cached_tokens INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE generation_records ADD COLUMN total_tokens INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE generation_records ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0;
   `)
 } })
 

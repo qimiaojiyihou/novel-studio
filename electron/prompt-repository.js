@@ -70,6 +70,13 @@ function mapGenerationRecord(row) {
     agentStepId: row.agent_step_id || '',
     attemptCount: Number(row.attempt_count || 1),
     events: parseJson(row.events_json, []),
+    usage: {
+      promptTokens: Number(row.prompt_tokens || 0),
+      completionTokens: Number(row.completion_tokens || 0),
+      cachedTokens: Number(row.cached_tokens || 0),
+      totalTokens: Number(row.total_tokens || 0),
+    },
+    durationMs: Number(row.duration_ms || 0),
     createdAt: row.created_at,
     completedAt: row.completed_at,
   } : null
@@ -488,10 +495,30 @@ export function createPromptRepository(database, {
     return mapGenerationRecord(database.prepare('SELECT * FROM generation_records WHERE id = ?').get(id))
   }
 
-  function finishGenerationRecord({ id, status, parameters = {}, output = '', error = '', attemptCount = 1, events = [], executionBackend = '', executionSnapshot }) {
+  function normalizeUsageCounters(raw = null) {
+    if (!raw || typeof raw !== 'object') return { promptTokens: 0, completionTokens: 0, cachedTokens: 0, totalTokens: 0 }
+    const num = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.round(n) : 0 }
+    const promptTokens = num(raw.promptTokens ?? raw.prompt_tokens ?? raw.inputTokens ?? raw.input_tokens)
+    const completionTokens = num(raw.completionTokens ?? raw.completion_tokens ?? raw.outputTokens ?? raw.output_tokens)
+    const cachedTokens = Math.max(
+      num(raw.cachedTokens ?? raw.cached_tokens),
+      num(raw.prompt_cache_hit_tokens),
+      num(raw.prompt_tokens_details?.cached_tokens),
+      num(raw.cache_read_input_tokens),
+    )
+    const totalTokens = num(raw.totalTokens ?? raw.total_tokens) || (promptTokens + completionTokens)
+    return { promptTokens, completionTokens, cachedTokens, totalTokens }
+  }
+
+  function finishGenerationRecord({ id, status, parameters = {}, output = '', error = '', attemptCount = 1, events = [], executionBackend = '', executionSnapshot, usage = null, durationMs = null }) {
     if (!['completed', 'cancelled', 'failed'].includes(status)) throw new Error('生成记录状态不受支持')
     const current = database.prepare('SELECT * FROM generation_records WHERE id = ?').get(id)
     if (!current) throw new Error('生成记录不存在')
+    const completedAt = now()
+    const counters = normalizeUsageCounters(usage || executionSnapshot?.usage)
+    const computedDuration = durationMs != null && Number.isFinite(Number(durationMs)) && Number(durationMs) >= 0
+      ? Math.round(Number(durationMs))
+      : Math.max(0, (Date.parse(completedAt) || 0) - (Date.parse(current.created_at) || 0))
     if (executionSnapshot) {
       const snapshot = { ...parseJson(current.prompt_snapshot_json), execution: executionSnapshot }
       database.prepare('UPDATE generation_records SET prompt_snapshot_json=? WHERE id=?').run(JSON.stringify(snapshot), id)
@@ -500,11 +527,84 @@ export function createPromptRepository(database, {
     database.prepare(`
       UPDATE generation_records
       SET status = ?, parameters_json = ?, output_text = ?, error = ?, attempt_count = ?, events_json = ?,
-        execution_backend = CASE WHEN ? = '' THEN execution_backend ELSE ? END, completed_at = ?
+        execution_backend = CASE WHEN ? = '' THEN execution_backend ELSE ? END,
+        prompt_tokens = ?, completion_tokens = ?, cached_tokens = ?, total_tokens = ?, duration_ms = ?,
+        completed_at = ?
       WHERE id = ?
     `).run(status, JSON.stringify(parameters || {}), String(output || ''), String(error || ''), Math.max(1, Number(attemptCount || 1)),
-      JSON.stringify(events || []), cleanText(executionBackend), cleanText(executionBackend), now(), id)
+      JSON.stringify(events || []), cleanText(executionBackend), cleanText(executionBackend),
+      counters.promptTokens, counters.completionTokens, counters.cachedTokens, counters.totalTokens, computedDuration,
+      completedAt, id)
     return mapGenerationRecord(database.prepare('SELECT * FROM generation_records WHERE id = ?').get(id))
+  }
+
+  function getProjectUsageSummary(projectId) {
+    assertProject(projectId)
+    const rows = database.prepare(`
+      SELECT task, status, model_json, attempt_count, prompt_tokens, completion_tokens, cached_tokens, total_tokens, duration_ms
+      FROM generation_records
+      WHERE project_id = ?
+    `).all(projectId)
+    const totals = {
+      totalRuns: rows.length,
+      completedRuns: 0,
+      failedRuns: 0,
+      cancelledRuns: 0,
+      totalRetries: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      cachedTokens: 0,
+      totalTokens: 0,
+      totalDurationMs: 0,
+      averageDurationMs: 0,
+      cacheHitRate: 0,
+    }
+    const byTask = new Map()
+    const byModel = new Map()
+    for (const row of rows) {
+      if (row.status === 'completed') totals.completedRuns += 1
+      else if (row.status === 'failed') totals.failedRuns += 1
+      else if (row.status === 'cancelled') totals.cancelledRuns += 1
+      const retries = Math.max(0, Number(row.attempt_count || 1) - 1)
+      const pt = Number(row.prompt_tokens || 0)
+      const ct = Number(row.completion_tokens || 0)
+      const cache = Number(row.cached_tokens || 0)
+      const tt = Number(row.total_tokens || 0)
+      const dur = Number(row.duration_ms || 0)
+      totals.totalRetries += retries
+      totals.promptTokens += pt
+      totals.completionTokens += ct
+      totals.cachedTokens += cache
+      totals.totalTokens += tt
+      totals.totalDurationMs += dur
+
+      const taskKey = row.task || 'unknown'
+      const tEntry = byTask.get(taskKey) || { task: taskKey, runs: 0, completed: 0, totalTokens: 0, cachedTokens: 0, totalDurationMs: 0 }
+      tEntry.runs += 1
+      if (row.status === 'completed') tEntry.completed += 1
+      tEntry.totalTokens += tt
+      tEntry.cachedTokens += cache
+      tEntry.totalDurationMs += dur
+      byTask.set(taskKey, tEntry)
+
+      const modelInfo = parseJson(row.model_json, {})
+      const modelKey = [modelInfo.name || modelInfo.provider || '未知模型', modelInfo.model || ''].filter(Boolean).join(' · ')
+      const mEntry = byModel.get(modelKey) || { model: modelKey, runs: 0, completed: 0, totalTokens: 0, cachedTokens: 0, totalDurationMs: 0 }
+      mEntry.runs += 1
+      if (row.status === 'completed') mEntry.completed += 1
+      mEntry.totalTokens += tt
+      mEntry.cachedTokens += cache
+      mEntry.totalDurationMs += dur
+      byModel.set(modelKey, mEntry)
+    }
+    if (totals.totalRuns > 0) totals.averageDurationMs = Math.round(totals.totalDurationMs / totals.totalRuns)
+    if (totals.promptTokens > 0) totals.cacheHitRate = Number((totals.cachedTokens / totals.promptTokens).toFixed(4))
+    return {
+      projectId,
+      totals,
+      byTask: [...byTask.values()].sort((a, b) => b.totalTokens - a.totalTokens || b.runs - a.runs),
+      byModel: [...byModel.values()].sort((a, b) => b.totalTokens - a.totalTokens || b.runs - a.runs),
+    }
   }
 
   function getGenerationRecord(id) {
@@ -532,5 +632,6 @@ export function createPromptRepository(database, {
     finishGenerationRecord,
     getGenerationRecord,
     listGenerationRecords,
+    getProjectUsageSummary,
   }
 }

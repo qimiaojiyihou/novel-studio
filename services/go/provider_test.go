@@ -43,12 +43,13 @@ func TestProviderForwardsOpenAICompatibleStreamingRequest(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"候选\"}}]}\n\n")
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"正文\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":45,\"total_tokens\":165,\"prompt_tokens_details\":{\"cached_tokens\":80}}}\n\n")
 		fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
 	defer upstream.Close()
 
 	var streamed strings.Builder
-	content, err := newProviderClient().generate(context.Background(), taskRequest{
+	content, usage, err := newProviderClient().generate(context.Background(), taskRequest{
 		Endpoint:     upstream.URL + "/v1",
 		EndpointPath: "/custom/chat",
 		APIKey:       "provider-key",
@@ -75,6 +76,9 @@ func TestProviderForwardsOpenAICompatibleStreamingRequest(t *testing.T) {
 	if content != "候选正文" || streamed.String() != content {
 		t.Fatalf("unexpected streamed content %q / %q", streamed.String(), content)
 	}
+	if usage == nil || usage.PromptTokens != 120 || usage.CompletionTokens != 45 || usage.CachedTokens != 80 || usage.TotalTokens != 165 {
+		t.Fatalf("unexpected streamed usage: %#v", usage)
+	}
 }
 
 func TestProviderAcceptsNonStreamingOpenAICompatibleResponse(t *testing.T) {
@@ -89,13 +93,13 @@ func TestProviderAcceptsNonStreamingOpenAICompatibleResponse(t *testing.T) {
 			t.Errorf("expected non-streaming request")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"完整响应"}}]}`)
+		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"完整响应"}}],"usage":{"prompt_tokens":30,"completion_tokens":12,"total_tokens":42}}`)
 	}))
 	defer upstream.Close()
 
 	var streamed strings.Builder
 	stream := false
-	content, err := newProviderClient().generate(context.Background(), taskRequest{
+	content, usage, err := newProviderClient().generate(context.Background(), taskRequest{
 		Endpoint: upstream.URL,
 		Model:    "provider-model",
 		Messages: []chatMessage{{Role: "user", Content: "生成正文"}},
@@ -108,5 +112,8 @@ func TestProviderAcceptsNonStreamingOpenAICompatibleResponse(t *testing.T) {
 	}
 	if content != "完整响应" || streamed.String() != content {
 		t.Fatalf("unexpected response content %q / %q", streamed.String(), content)
+	}
+	if usage == nil || usage.TotalTokens != 42 {
+		t.Fatalf("unexpected non-streaming usage: %#v", usage)
 	}
 }

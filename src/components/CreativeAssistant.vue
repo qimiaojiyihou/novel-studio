@@ -16,7 +16,7 @@
           <div v-for="stage in COLLABORATIVE_STAGES" :key="stage.id" class="collaborative-stage">
             <label><span>{{ stage.label }}执行方式</span>
               <select v-model="stageModels[stage.id]" :aria-label="`${stage.label}模型`" @change="resetStageAgent(stage.id)">
-                <option value="">请选择模型</option><option value="codex">Codex · GPT</option><option value="antigravity">Antigravity · 本机登录态</option><option value="grok-build">Grok Build · 本机登录态</option>
+                <option value="">请选择模型</option><option value="codex">Codex · GPT</option><option value="antigravity">Antigravity · 本机登录态</option><option value="claude">Claude Code · 本机 CLI</option><option value="grok-build">Grok Build · 本机登录态</option><option value="qoder">Qoder · 本机 CLI</option>
                 <option v-for="profile in stageApiProfiles" :key="profile.id" :value="profile.id">{{ profile.name }} · {{ profile.model || '未填写模型' }}{{ profile.provider !== 'local' && !profile.apiKeyConfigured ? ' · 未配置密钥' : '' }}</option>
                 <option v-if="stageModels[stage.id] && !collaborativeAgentProvider(stageModels[stage.id]) && !enabledProfiles.some(p => p.id === stageModels[stage.id])" :value="stageModels[stage.id]" disabled>此前模型已停用或删除，请重新选择</option>
               </select>
@@ -167,7 +167,8 @@ async function loadPreferences() {
     launch.executionMode = creativePreferences.value.executionMode
     launch.reviewerProfileId = props.modelSettings.reviewerProfileId || (launch.executionMode === 'codex' ? 'codex' : '')
     launch.workflowId = creativePreferences.value.workflows.some(item => item.id === 'chapter-compact') ? 'chapter-compact' : 'chapter-creation'
-    Object.assign(stageModels, Object.fromEntries(COLLABORATIVE_STAGES.map(stage => [stage.id, provider.value === 'antigravity' ? 'antigravity' : 'codex'])), preferences.preferences?.collaborativeModels || {})
+    const defaultStage = provider.value === 'grok' ? 'grok-build' : (provider.value || 'codex')
+    Object.assign(stageModels, Object.fromEntries(COLLABORATIVE_STAGES.map(stage => [stage.id, defaultStage])), preferences.preferences?.collaborativeModels || {})
     for (const stage of COLLABORATIVE_STAGES) Object.assign(stageAgentSettings[stage.id], stageDefaults(stage.id), preferences.preferences?.collaborativeAgentSettings?.[stage.id] || {})
   } catch (error) { message.text = error.message; message.state = 'error' }
 }

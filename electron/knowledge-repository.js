@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { auditWorldLedgerContinuity, loadLatestProjectWorldLedger } from './world-state-ledger.js'
 
 const KNOWLEDGE_KINDS = new Set(['fact', 'timeline', 'foreshadow'])
 const ITEM_STATUSES = new Set(['open', 'resolved', 'archived'])
@@ -527,6 +528,7 @@ export function createKnowledgeRepository(database, {
         source: { factIds: [...values.values()].flat().map((item) => item.id) },
       })
     }
+    checks.push(...auditWorldLedgerContinuity(database, projectId))
     return checks
   }
 
@@ -587,6 +589,7 @@ export function createKnowledgeRepository(database, {
     const candidates = listCandidates(projectId)
     const stateSnapshots = listStateSnapshots(projectId)
     const itemCandidates = listItemCandidates(projectId)
+    const worldLedger = loadLatestProjectWorldLedger(database, projectId)
     return {
       items,
       facts: items.filter((item) => item.kind === 'fact'),
@@ -596,6 +599,7 @@ export function createKnowledgeRepository(database, {
       candidates,
       stateSnapshots,
       itemCandidates,
+      worldLedger,
       counts: {
         facts: items.filter((item) => item.kind === 'fact' && item.status !== 'archived').length,
         timeline: items.filter((item) => item.kind === 'timeline' && item.status !== 'archived').length,

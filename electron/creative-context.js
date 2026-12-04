@@ -4,6 +4,8 @@ import { COMPACT_HANDOFF_MODE } from './chapter-handoff.js'
 import { shortStoryGuidance } from './work-format.js'
 import { createDraftContextDeduper, isChapterFirstDraft } from './draft-context-dedupe.js'
 import { createDraftScope, draftChapterPlanning, draftEntityData, draftFoundation, draftKnowledgeView } from './draft-context-scope.js'
+import { loadWorldStateBeforeChapter } from './world-state-ledger.js'
+import { searchIndexedParagraphs } from './paragraph-index.js'
 const parse = (text, fallback = {}) => { try { return JSON.parse(text) } catch { return fallback } }
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const terms = text => [...new Set(String(text || '').match(/[\u3400-\u9fff]{2,4}|[a-z0-9_]{3,}/gi) || [])]
@@ -219,6 +221,41 @@ function addDraftSources(db, project, chapter, planning, input, { add, deduper, 
     }
   }
   for (const item of named) addEntity(item, budget !== null)
+
+  // 补齐首稿此前漏注的三类重要信号：人工定稿章节提醒、累计世界状态账本、作者认可片段
+  const manualIndex = manualHandoffIndex(db, project.id, chapter.chapter_no)
+  if (manualIndex.length) {
+    add(
+      `chapter:${chapter.id}:manual-handoff-index`,
+      '人工定稿章节',
+      `第 ${manualIndex.map(item => item.chapterNo).join('、')} 章由作者直接定稿，未经过审稿、未生成交接；相关事实以已确认正文为准。`,
+      false,
+      manualIndex,
+    )
+  }
+  const ledger = loadWorldStateBeforeChapter(db, project.id, chapter.chapter_no)
+  if (ledger?.characters?.length) {
+    const matchedTitles = new Set([...explicit, ...named].map(({ row }) => row.title))
+    const relevantCharacters = ledger.characters.filter(state =>
+      matchedTitles.has(state.character)
+      || [...matchedTitles].some(title => title.includes(state.character) || state.character.includes(title))
+      || JSON.stringify(planning).includes(state.character),
+    )
+    const ledgerView = {
+      upToChapterNo: ledger.chapterNo,
+      characters: relevantCharacters.length ? relevantCharacters : ledger.characters.slice(0, 6),
+      activeForeshadows: (ledger.activeForeshadows || []).slice(0, 8),
+      openThreads: (ledger.openThreads || []).slice(0, 8),
+    }
+    add(`world_ledger:${project.id}:before-${chapter.chapter_no}`, '截至上一章的累计世界状态账本（跨章人物持物/伤情/知情与活跃线索）', ledgerView, false, ledger)
+  }
+  const query = terms([input.instruction, chapter.title, chapter.card_json, project.idea].join('\n'))
+  const samples = db.prepare('SELECT * FROM author_style_samples WHERE project_id = ? AND active = 1 ORDER BY updated_at DESC').all(project.id)
+    .sort((a, b) => score(b.reason + b.text, query) - score(a.reason + a.text, query))
+    .slice(0, 3)
+  for (const sample of samples) {
+    add(`style_sample:${sample.id}:text`, '认可片段：只参考表达与取舍，不继承人物/事件/事实', { text: sample.text, reason: sample.reason })
+  }
 }
 
 // This is a retrieval view of existing facts, not a second truth store.
@@ -291,6 +328,15 @@ export function buildCreativeContext(db, input = {}) {
   const memories = db.prepare('SELECT * FROM chapter_memories WHERE project_id = ? AND chapter_no < ? AND confirmed = 1 AND needs_review = 0 ORDER BY chapter_no DESC').all(project.id, chapterNo)
   const previous = memories[0]
   if (previous) add(`chapter_memory:${previous.chapter_id}:handoff`, previous.chapter_no === chapterNo - 1 ? '上一章已确认交接' : `第 ${previous.chapter_no} 章最近有效交接（历史记录，非上一章最新状态）`, memoryValue(previous), true)
+  const ledger = loadWorldStateBeforeChapter(db, project.id, chapterNo)
+  if (ledger?.characters?.length && memories.length > 1) {
+    add(`world_ledger:${project.id}:before-${chapterNo}`, '截至上一章的累计世界状态账本（跨章人物持物/伤情/知情与活跃线索）', {
+      upToChapterNo: ledger.chapterNo,
+      characters: ledger.characters.slice(0, 10),
+      activeForeshadows: (ledger.activeForeshadows || []).slice(0, 10),
+      openThreads: (ledger.openThreads || []).slice(0, 10),
+    }, false, ledger)
+  }
   const manualIndex = manualHandoffIndex(db, project.id, chapterNo)
   if (chapter && manualIndex.length) add(`chapter:${chapter.id}:manual-handoff-index`, '人工定稿章节',
     `第 ${manualIndex.map(item => item.chapterNo).join('、')} 章由作者直接定稿，未经过审稿、未生成交接；相关事实以已确认正文为准。`, true, manualIndex)
@@ -309,9 +355,13 @@ export function buildCreativeContext(db, input = {}) {
   }
   // Whole-chapter rewrites already carry the full source in the task message.
   const lastRecallChapter = input.task === 'chapter' && input.intent === 'rewrite' ? chapterNo - 1 : chapterNo
-  const passages = db.prepare('SELECT id, chapter_no, manuscript FROM chapters WHERE project_id = ? AND chapter_no <= ?').all(project.id, lastRecallChapter)
-    .flatMap(item => String(item.manuscript).split(/\n\s*\n/).map((text, index) => ({ id: item.id, index, text, rank: score(text, query) })))
-    .filter(item => item.text && item.rank > 0).sort((a, b) => b.rank - a.rank).slice(0, 12)
+  const querySource = [input.instruction, chapter?.title, chapter?.card_json, project.idea].join('\n')
+  const indexedPassages = searchIndexedParagraphs(db, { projectId: project.id, maxChapterNo: lastRecallChapter, queryText: querySource, limit: 12 })
+  const passages = indexedPassages !== null
+    ? indexedPassages
+    : db.prepare('SELECT id, chapter_no, manuscript FROM chapters WHERE project_id = ? AND chapter_no <= ?').all(project.id, lastRecallChapter)
+      .flatMap(item => String(item.manuscript).split(/\n\s*\n/).map((text, index) => ({ id: item.id, index, text, rank: score(text, query) })))
+      .filter(item => item.text && item.rank > 0).sort((a, b) => b.rank - a.rank).slice(0, 12)
   for (const passage of passages) add(`chapter:${passage.id}:paragraph-${passage.index}`, '相关正文证据（按段落召回）', passage.text)
   const samples = db.prepare('SELECT * FROM author_style_samples WHERE project_id = ? AND active = 1 ORDER BY updated_at DESC').all(project.id)
     .sort((a, b) => score(b.reason + b.text, query) - score(a.reason + a.text, query)).slice(0, 3)
@@ -367,6 +417,10 @@ function dependencyValue(db, key) {
     if (!row) return null
     return knowledgeValue(row)
   }
+  if (kind === 'world_ledger') {
+    const beforeNo = Number(String(field || '').replace('before-', '')) || 0
+    return beforeNo > 0 ? loadWorldStateBeforeChapter(db, id, beforeNo) : null
+  }
   return undefined
 }
 
@@ -375,9 +429,51 @@ export function dependencyDigest(db, key) {
   return value === undefined ? null : hash(value)
 }
 
-export function invalidateCreativeDependencies(db, projectId, { excludeArtifactId = '' } = {}) {
-  const changed = db.prepare('SELECT * FROM creative_dependencies WHERE project_id=?').all(projectId)
-    .filter(row => { const current = dependencyValue(db, row.target_key); return row.artifact_id !== excludeArtifactId && current !== undefined && hash(current) !== row.source_digest })
+export function invalidateCreativeDependencies(db, projectId, { excludeArtifactId = '', artifactId = '', artifactKind = '', targetKeys = null } = {}) {
+  // 仅扫描仍处于活跃状态的依赖记录，跳过历史已接受/已取消/已过期记录
+  const conditions = ['d.project_id = ?']
+  const params = [projectId]
+  if (excludeArtifactId) {
+    conditions.push('d.artifact_id <> ?')
+    params.push(excludeArtifactId)
+  }
+  if (artifactId) {
+    conditions.push('d.artifact_id = ?')
+    params.push(artifactId)
+  }
+  if (artifactKind) {
+    conditions.push('d.artifact_kind = ?')
+    params.push(artifactKind)
+  }
+  if (Array.isArray(targetKeys) && targetKeys.length) {
+    conditions.push(`d.target_key IN (${targetKeys.map(() => '?').join(',')})`)
+    params.push(...targetKeys)
+  }
+  conditions.push(`(
+    (d.artifact_kind = 'candidate' AND EXISTS (SELECT 1 FROM agent_candidates c WHERE c.id = d.artifact_id AND c.status = 'pending'))
+    OR (d.artifact_kind = 'finalization' AND EXISTS (SELECT 1 FROM chapter_finalizations f WHERE f.id = d.artifact_id AND f.status NOT IN ('cancelled', 'stale')))
+    OR (d.artifact_kind = 'review' AND EXISTS (SELECT 1 FROM quality_reports r WHERE r.id = d.artifact_id AND COALESCE(json_extract(r.aggregate_json, '$.stale'), 0) != 1))
+  )`)
+
+  const rows = db.prepare(`SELECT d.* FROM creative_dependencies d WHERE ${conditions.join(' AND ')}`).all(...params)
+  if (!rows.length) return []
+
+  // 单次校验按 target_key 缓存摘要，避免 N 个产物重复查库计算哈希
+  const digestCache = new Map()
+  const changed = []
+  for (const row of rows) {
+    let currentDigest
+    if (digestCache.has(row.target_key)) {
+      currentDigest = digestCache.get(row.target_key)
+    } else {
+      const current = dependencyValue(db, row.target_key)
+      currentDigest = current === undefined ? undefined : hash(current)
+      digestCache.set(row.target_key, currentDigest)
+    }
+    if (currentDigest !== undefined && currentDigest !== row.source_digest) {
+      changed.push(row)
+    }
+  }
   for (const row of changed) {
     const reason = `实际依赖已变化：${row.target_key}`
     if (row.artifact_kind === 'candidate') db.prepare("UPDATE agent_candidates SET status='stale', override_reason=? WHERE id=? AND status='pending'").run(reason, row.artifact_id)

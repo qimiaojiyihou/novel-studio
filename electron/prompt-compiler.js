@@ -13,6 +13,7 @@ import {
 import { planningPromptProfile, renderScenePlan } from './creative-quality.js'
 import { COMPACT_HANDOFF_MODE, COMPACT_HANDOFF_CONTRACT, FORESHADOW_WRITING_RULE, FORESHADOW_HANDOFF_RULE } from './chapter-handoff.js'
 import { isShortStory, shortStoryGuidance } from './work-format.js'
+import { legacyChapterCardGuards, legacyChapterStopGuards, legacyScenePlanGuards } from './legacy-eval-guards.js'
 
 function compactJson(value, limit = 12000) {
   const content = JSON.stringify(value || {})
@@ -103,20 +104,28 @@ function previousAcceptedState(input) {
   }
 }
 
-function doorVoiceBoundary(input) {
-  const source = JSON.stringify({
-    projectIdea: input.project?.idea || '',
-    card: input.chapter?.card || {},
-    scenePlan: input.chapter?.scenePlan || {},
-  })
-  return /门后[^。！？\n]{0,80}(?:自己的声音|林砚[^。！？\n]{0,16}声音)|(?:自己的声音|林砚[^。！？\n]{0,16}声音)[^。！？\n]{0,80}门后/.test(source)
-    && /停住/.test(source)
+function normalizedConstraintList(value) {
+  if (typeof value === 'string') return value.trim() ? [value.trim()] : []
+  return Array.isArray(value) ? value.map((item) => String(item || '').trim()).filter(Boolean) : []
+}
+
+export function structuredBoundaryConstraints(card = {}) {
+  const lines = []
+  const forbidden = normalizedConstraintList(card?.forbiddenActions)
+  const itemBudget = normalizedConstraintList(card?.itemUsageBudget)
+  const condition = String(card?.boundaryCondition || '').trim()
+  if (forbidden.length) lines.push(`本章禁区（不得提前或越界执行）：${forbidden.join('；')}`)
+  if (itemBudget.length) lines.push(`本章关键物件/能力动作预算：${itemBudget.join('；')}`)
+  if (condition) lines.push(`本章边界成立条件：${condition}`)
+  return lines
 }
 
 function chapterStopContract(input) {
+  const genericConstraints = structuredBoundaryConstraints(input.chapter?.card)
   if (isShortStory(input.project)) return [
     '【短故事结局边界】',
     input.chapter?.card?.ending ? `本篇约定的结局：${input.chapter.card.ending}` : '让本篇核心冲突与人物选择获得落点，不为下一章预留连载断点。',
+    ...genericConstraints,
     '全文场景服务于这一篇的完整变化。已有场景、已确认事实、作者指定停止点和本次要求仍然有效；只返回所请求的正文，不输出规划解释。',
   ].join('\n')
   if (modernCreativeRules(input) || (input.task === 'chapter' && input.intent === 'rewrite')) {
@@ -128,6 +137,7 @@ function chapterStopContract(input) {
       '【章节边界：与表达方法分开】',
       ending || endState ? `章末事件与结束状态：${ending || endState}` : '尚未指定章末事件；围绕本章变化自然收束。',
       mode === 'exact' && ending ? `作者指定的最后原句：${ending}。本次为 exact 模式，末句逐字匹配。` : 'semantic 模式：实现约定的事件和结束状态即可；措辞、句式、最后一段的呼吸由小说现场决定，不复制章节卡原句。',
+      ...genericConstraints,
       '已确认事实和人物知情范围是约束；规划术语、检查过程和“本章停在/下一章必须”等指令不属于正文。不要为证明合规而写解释段。',
     ].join('\n')
   }
@@ -139,10 +149,6 @@ function chapterStopContract(input) {
   const finalBeat = String(actionBeats.at(-1) || '').trim()
   const abstractEnding = Boolean(ending && contractGoal && finalBeat && ending === contractGoal && finalBeat !== ending)
   const hardStop = abstractEnding ? finalBeat : (ending || finalBeat)
-  const planText = JSON.stringify({ card: input.chapter?.card || {}, scenes })
-  const keyAcquisitionOnly = /(?:取得|拿到|获取|持有|携带|带着)(?:了|着)?(?:一把|这把|那把|特殊|古朴|铜制|金属)?钥匙|(?:特殊|古朴|铜制|金属)?钥匙(?:已|仍|被)?(?:取得|拿到|获取|持有|携带)/.test(planText)
-    && !/(?:使用|转动|旋转|插入|开锁)(?:了|着)?(?:一把|这把|那把|特殊|古朴|铜制|金属)?钥匙|(?:特殊|古朴|铜制|金属)?钥匙[^。！？\n]{0,12}(?:使用|转动|旋转|插入|开锁)/.test(planText)
-  const stopsAtDoorVoice = doorVoiceBoundary(input)
   return [
     '【章节硬停止协议】',
     ending ? `章节卡最后允许事件：${ending}` : '',
@@ -161,8 +167,8 @@ function chapterStopContract(input) {
     '末场 exitState 明确写主角章末仍“持有/携带”的每个命名物件，正文都必须保留到章末；不得在中途把它与其他档案或同类物混合后一并放回、交出、遗失或留下。如果 actionBeat 的模糊简称与 exitState 的具体持有物冲突，必须显式区分“放回的原档”与“随身保留的证据页/备份”，并以 exitState 为准。',
     '同一信息源的内容范围不得在后文无证据扩张：匿名信息、录音、日志或对话开始只明确提供了什么，后文就只能把这些内容归因给它；新细节必须通过本章的截图、查证、现场发现或其他明确证据单独建立。',
     '世界硬规则对特殊钥匙的目标锁具、生效时间和次数是同时必须满足的条件。每次出现“钥匙插入锁孔、转动、旋转、试探、开锁或触发机关”前，必须确认本章场景计划已明确授权该目标、时间和动作；只写了取得、看到、携带或计划日后使用，就必须把钥匙收好并带离，不得对其他锁或机械装置生效。',
-    keyAcquisitionOnly ? '【本章钥匙动作预算】当前章节只授权“取得并携带钥匙”，没有授权使用。取得后禁止将它插入任何锁孔、转动、旋转、试探、开锁或触发机关；章末只能保持未使用状态并带离。' : '',
-    stopsAtDoorVoice ? '【门前边界】本章合同要求声音从门后传来并在主角停住时结束。声音出现前，主角必须始终留在门外或门槛前；不得跨过门槛、侧身挤入门内、踏上门后台阶、下楼、开始深入或把“进入内部”提前写成已完成事实。确认是主角自己的声音后，只能紧接逐字硬停止句，中间不得再解释、重复确认声音或追加环境与动作。' : '',
+    ...genericConstraints,
+    ...legacyChapterStopGuards(input, scenes),
   ].filter(Boolean).join('\n')
 }
 
@@ -242,29 +248,26 @@ function taskDetails(task, input) {
       input.intent === 'repair' ? `最小修复要求：${JSON.stringify(input.repairIssues || [])}` : '',
     ].filter(Boolean).join('\n')
     const existingContract = input.chapter?.card?.goal || input.chapter?.card?.contract || ''
-    const identityExposure = /假身份[^。！？\n]{0,40}(?:识破|暴露)|(?:识破|暴露)[^。！？\n]{0,40}假身份/.test(existingContract)
     return [
       existingContract ? `当前章节已有最高层合同：${existingContract}` : '',
       existingContract ? '只能把该合同拆成可执行结构，不得把明确结果改写为“结果 A 或结果 B”，不得新增会越过该合同结尾的 protagonistGoal、payoff、requiredScenes.result 或 ending。' : '',
       existingContract ? 'ending 不得原样复制这句抽象合同，也不得写作者总结；必须把合同转换为场景内最早使结果成立的一个可观察动作、对白或新事实。该瞬间就是停止点，不安排通常会发生的后续反应。' : '',
-      identityExposure ? '本章“假身份被识破”的最早成立时刻，是核查者明确说出身份、名单、预约码或记录不匹配。ending 必须停在这句可观察对白或等价动作；不得继续要求身份证、主角否认、带去安保室、追逐、拘留或解释后果。' : '',
-      doorVoiceBoundary(input) ? '本章以“门后传出主角自己的声音，主角停住”为边界：允许在午夜用钥匙解除目标门锁并走到门前，但不得把推门进入、跨过门槛、踏上内部台阶、下楼或深入调查写入目标、回报、必要场景或结尾。声音确认与停住必须直接相邻。' : '',
+      ...structuredBoundaryConstraints(input.chapter?.card),
+      ...legacyChapterCardGuards(input),
       input.intent === 'repair' ? '生成意图：定向质量修复。只修复列出的问题，其他已确认结构保持不变。' : '',
       input.intent === 'repair' ? `选中的问题：${compactJson(input.repairIssues || [], 10000)}` : '',
       input.intent === 'repair' ? `待修复候选：${input.sourceText || ''}` : '',
     ].filter(Boolean).join('\n')
   }
   if (task === 'scene_plan') {
-    const contractGoal = String(input.chapter?.card?.goal || '')
-    const identityExposure = /假身份[^。！？\n]{0,40}(?:识破|暴露)|(?:识破|暴露)[^。！？\n]{0,40}假身份/.test(contractGoal)
     return [
       '输出前建立物件账本、伤情时间线与规则后果核对表。逐项列出进入本章时持有的剧情物件及状态，以及每场取得、交出、遗失、损坏、消耗、复位或关闭的明确动作和离场状态；没有正文证据的变化不得写入后续 entryState。',
       '已在项目设定或上一章已接受状态中确认的持续伤情可以写入第一场 entryState 并从本章开头继承；只有新增伤势才必须先有明确受伤事件，后续场景才能出现对应疼痛或包扎。禁止用“可能受伤/或只是紧张”等互斥解释。',
       'entryState、exitState、pov、time、location、goal、obstacle 和 turn 必须直接返回字符串，不能返回对象或数组；多项状态用分号合并成一个字符串。presentCharacters、actionBeats、knowledgeChanges、continuityRisks 才返回字符串数组。',
       '最后一场 actionBeats 的最后一项必须逐字等于章节卡 ending，整项只能包含 ending 本身，不能在同一字符串前后拼接动作、说明或第二句对白。把 ending 中的决定、声音/人物/物件身份和物件状态明确写出，不能用暗示替代。该 ending 是唯一硬停止点，不得在它前后重复同一离场、关门、停步或反应动作。',
-      identityExposure ? '身份暴露边界：只有最后 actionBeat 可以明确说出身份、名单、预约码、报修记录或编号不匹配。此前可以拦下、询问部门、查看工牌和打开核查设备，但不得提前说“没有报修记录”“名单里没有你”等同义结论；最后 actionBeat 后也不得安排身份证核查、主角否认、安保室、追逐、拘留或作者总结。' : '',
-      doorVoiceBoundary(input) ? '本章门前边界：声音必须从门后传来，人物停在门外或门槛前；场景不得安排跨门、进入门内、踏上内部台阶、下楼或继续深入。确认是主角自己的声音后，下一个且唯一 actionBeat 必须是章节 ending。' : '',
-    ].join('\n')
+      ...structuredBoundaryConstraints(input.chapter?.card),
+      ...legacyScenePlanGuards(input),
+    ].filter(Boolean).join('\n')
   }
   if (input.intent === 'repair' && ['chapter_card', 'scene_plan'].includes(task)) {
     return [

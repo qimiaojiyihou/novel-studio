@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { isTaskAgent } from './task-agent-profiles.js'
+import { isTaskAgent, taskAgentProviderName } from './task-agent-profiles.js'
 import {
   GenerationCancelledError,
   prepareModelTask,
@@ -111,7 +111,7 @@ async function startGoTask(prepared, providerTaskId, outwardTaskId, runtime, con
   const terminal = await readGoEvents(stream, outwardTaskId, onEvent)
   if (terminal.type === 'cancelled') throw new GenerationCancelledError()
   if (terminal.type === 'failed') throw new Error(terminal.error || 'Go 模型任务执行失败')
-  return shapeModelResult(prepared, terminal.content || '', 'go-service')
+  return shapeModelResult(prepared, terminal.content || '', 'go-service', terminal.usage || null)
 }
 
 export function createModelGateway({ getGoRuntime, createTaskAgent, onGoUnavailable = () => {} }) {
@@ -147,25 +147,30 @@ export function createModelGateway({ getGoRuntime, createTaskAgent, onGoUnavaila
       if (activeTasks.has(taskId)) throw new Error('该生成任务正在运行')
       if (isTaskAgent(input.modelProfile?.provider)) {
         const { provider, model, settings = {} } = input.modelProfile
+        const agentName = taskAgentProviderName(provider)
         const controller = new AbortController()
-        const gateway = createTaskAgent(provider)
-        activeTasks.set(taskId, { mode: provider, cancel: () => controller.abort() })
-        const emit = event => onEvent({ taskId, gateway: provider, createdAt: now(), ...event })
+        const gateway = createTaskAgent(agentName)
+        activeTasks.set(taskId, { mode: agentName, cancel: () => controller.abort() })
+        const emit = event => onEvent({ taskId, gateway: agentName, createdAt: now(), ...event })
         try {
           emit({ type: 'started' })
-          const parameters = { model, reasoningEffort: settings.reasoningEffort || '', fastMode: Boolean(settings.fastMode) }
+          const parameters = { model, reasoningEffort: settings.reasoningEffort || '', fastMode: agentName === 'codex' && Boolean(settings.fastMode) }
           onPrepared({ ...prepared, parameters })
+          const authMethod = ['antigravity', 'grok'].includes(agentName) ? 'cached_token'
+            : agentName === 'claude' ? (settings.authMethod === 'environment' ? 'api-key' : 'claude-login')
+            : agentName === 'qoder' ? (process.env.QODER_PERSONAL_ACCESS_TOKEN ? 'environment' : 'qoder-login')
+            : (settings.authMethod === 'environment' ? 'api-key' : 'chat-gpt')
           const result = await gateway.prompt({
             agentRunId: randomUUID(), agentStepId: prepared.task, messages: prepared.messages, signal: controller.signal,
-            settings: { ...parameters, isolatedScene: true, authMethod: provider === 'antigravity' ? 'cached_token' : settings.authMethod === 'environment' ? 'api-key' : 'chat-gpt' },
+            settings: { ...parameters, agentProvider: agentName, isolatedScene: true, authMethod },
             onEvent: event => {
               if (event.type === 'text_delta') emit({ type: 'delta', delta: event.text })
             },
           })
           if (controller.signal.aborted) throw new GenerationCancelledError()
           prepared.modelProfile.model = result.modelSnapshot?.model || model
-          const shaped = shapeModelResult(prepared, result.content, result.backend)
-          emit({ type: 'completed', content: result.content })
+          const shaped = shapeModelResult(prepared, result.content, result.backend, result.usage || null)
+          emit({ type: 'completed', content: result.content, ...(shaped.usage ? { usage: shaped.usage } : {}) })
           return { ...shaped, backend: result.backend, modelSnapshot: result.modelSnapshot }
         } catch (error) {
           if (controller.signal.aborted || error.name === 'CodexCancelledError' || error instanceof GenerationCancelledError) {

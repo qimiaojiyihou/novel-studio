@@ -180,6 +180,7 @@ contextBridge.exposeInMainWorld('novelStudio', {
     return result
   },
   listGenerationRecords: (payload) => ipcRenderer.invoke('generation:list', payload),
+  getGenerationUsageSummary: (payload) => ipcRenderer.invoke('generation:usage-summary', payload),
   retryGeneration: async (payload) => {
     const result = await ipcRenderer.invoke('generation:retry', payload)
     if (result?.cancelled) {

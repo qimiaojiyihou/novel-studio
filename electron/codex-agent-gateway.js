@@ -276,6 +276,7 @@ export class CodexAgentGateway {
     spawnProcess = spawn,
     connectionFactory = null,
     approvalTimeoutMs = 5 * 60 * 1000,
+    promptIdleTimeoutMs = 5 * 60 * 1000,
     onGlobalEvent = () => {},
     shouldAutoApprove = () => false,
     agentId = 'codex',
@@ -295,6 +296,7 @@ export class CodexAgentGateway {
     this.spawnProcess = spawnProcess
     this.connectionFactory = connectionFactory
     this.approvalTimeoutMs = approvalTimeoutMs
+    this.promptIdleTimeoutMs = promptIdleTimeoutMs
     this.onGlobalEvent = onGlobalEvent
     this.shouldAutoApprove = shouldAutoApprove
     this.agentId = agentId
@@ -693,8 +695,28 @@ export class CodexAgentGateway {
       const abort = () => { void this.cancelTurn(agentRunId) }
       signal?.addEventListener('abort', abort, { once: true })
       let turnCompleted = false
+      let idleTimer = null
+      let timedOut = false
+      const idleTimeoutMs = Number(settings.promptIdleTimeoutMs ?? this.promptIdleTimeoutMs ?? 0)
       try {
-        const response = await this.connection.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: promptText }] })
+        const promptPromise = this.connection.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: promptText }] })
+        const response = idleTimeoutMs > 0
+          ? await new Promise((resolve, reject) => {
+            const arm = () => {
+              if (idleTimer) clearTimeout(idleTimer)
+              idleTimer = setTimeout(() => {
+                timedOut = true
+                void this.cancelTurn(agentRunId).catch(() => {})
+                const timeoutError = new Error(`${this.agentName} 长时间无流式响应（超过 ${Math.max(1, Math.round(idleTimeoutMs / 1000))} 秒），已中止本次请求`)
+                timeoutError.codexPhase = 'prompt_transport'
+                reject(timeoutError)
+              }, idleTimeoutMs)
+            }
+            session.touchActivity = arm
+            arm()
+            promptPromise.then(resolve, reject)
+          })
+          : await promptPromise
         if (response.stopReason === 'cancelled') throw new CodexCancelledError()
         const result = {
           schemaVersion: 1,
@@ -715,11 +737,13 @@ export class CodexAgentGateway {
         turnCompleted = true
         return result
       } finally {
+        if (idleTimer) clearTimeout(idleTimer)
+        session.touchActivity = null
         this.eventBuffer.flush(agentRunId)
         signal?.removeEventListener('abort', abort)
         session.activeStepId = ''
         session.onEvent = null
-        if (turnCompleted) await this.archiveAutomaticSession(agentRunId)
+        if (turnCompleted && !timedOut) await this.archiveAutomaticSession(agentRunId)
       }
     } catch (error) {
       const outputStarted = Boolean(session?.outputStarted)
@@ -944,6 +968,7 @@ export class CodexAgentGateway {
     const session = this.sessions.get(agentRunId)
     if (!session) return
     const type = updateType(params.update)
+    session.touchActivity?.()
     const event = { type, text: updateText(params.update), update: params.update, agentRunId, agentStepId: session.activeStepId }
     if (['text_delta', 'reasoning', 'plan', 'tool_call', 'tool_result', 'usage'].includes(type)) session.outputStarted = true
     if (type === 'text_delta') session.content += event.text

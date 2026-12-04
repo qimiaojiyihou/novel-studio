@@ -129,7 +129,7 @@ func (server *serviceServer) handleCreateTask(w http.ResponseWriter, request *ht
 func (server *serviceServer) runTask(ctx context.Context, task *modelTask, input taskRequest) {
 	defer server.tasks.removeAfter(task, completedTaskRetention)
 	task.publish(newTaskEvent(task.id, "started"))
-	content, err := server.provider.generate(ctx, input, func(delta string) {
+	content, usage, err := server.provider.generate(ctx, input, func(delta string) {
 		event := newTaskEvent(task.id, "delta")
 		event.Delta = delta
 		task.publish(event)
@@ -146,6 +146,7 @@ func (server *serviceServer) runTask(ctx context.Context, task *modelTask, input
 	}
 	event := newTaskEvent(task.id, "completed")
 	event.Content = content
+	event.Usage = usage
 	task.publish(event)
 }
 

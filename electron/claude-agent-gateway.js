@@ -238,6 +238,18 @@ export class ClaudeAgentGateway extends CodexAgentGateway {
   }
 
   async prompt({ agentRunId, agentStepId, messages, continuationMessages = null, outputSchema = null, signal, onEvent = () => {}, settings = {} }) {
+    if (settings.isolatedScene && !settings.mirrorRoot) {
+      await this.closeSession(agentRunId)
+      const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'novel-scene-session-'))
+      try {
+        return await this.prompt({
+          agentRunId, agentStepId, messages, continuationMessages: null, outputSchema, signal, onEvent,
+          settings: { ...settings, mirrorRoot: tempDirectory, workspaceRoot: tempDirectory },
+        })
+      } finally {
+        try { await this.closeSession(agentRunId) } finally { fs.rmSync(tempDirectory, { recursive: true, force: true }) }
+      }
+    }
     if (this.sessions.get(agentRunId)?.activeStepId) throw new Error('当前 Claude Code 会话已有运行中的步骤')
     const root = fs.realpathSync(settings.mirrorRoot)
     const workspaceRoot = fs.realpathSync(settings.workspaceRoot || root)
@@ -272,7 +284,8 @@ export class ClaudeAgentGateway extends CodexAgentGateway {
       onEvent(event)
       this.onGlobalEvent(event)
     }
-    let approval, result, structuredOutput
+    let approval, result, structuredOutput, timedOut = false
+    const idleTimeoutMs = Number(settings.promptIdleTimeoutMs ?? this.promptIdleTimeoutMs ?? 0)
     const snapshot = () => ({ schemaVersion: 1, backend: 'claude_sdk', sessionId: session.sessionId, content: session.content,
       structuredOutput: structuredOutput ?? structuredFromContent(session.content), usage: result?.usage || {}, modelSnapshot: session.modelSnapshot,
       events: session.events, outputStarted: session.outputStarted, fallbackFrom: '', fallbackReason: '', contextReuse })
@@ -320,8 +333,21 @@ export class ClaudeAgentGateway extends CodexAgentGateway {
       session.query = await this.queryFactory({ prompt: (async function* () { yield { type: 'user', session_id: session.sessionId || '', message: { role: 'user', content: text }, parent_tool_use_id: null } })(), options })
       if (controller.signal.aborted) throw new CodexCancelledError()
       const streamed = new Set()
-      for await (const message of session.query) {
-        if (controller.signal.aborted) throw new CodexCancelledError()
+      let idleTimer = null
+      const armIdleTimer = () => {
+        if (!idleTimeoutMs) return
+        if (idleTimer) clearTimeout(idleTimer)
+        idleTimer = setTimeout(() => {
+          timedOut = true
+          controller.abort()
+        }, idleTimeoutMs)
+      }
+      armIdleTimer()
+      try {
+        for await (const message of session.query) {
+          armIdleTimer()
+          if (timedOut) throw new Error(`Claude Code 长时间无流式响应（超过 ${Math.max(1, Math.round(idleTimeoutMs / 1000))} 秒），已中止本次请求`)
+          if (controller.signal.aborted) throw new CodexCancelledError()
         if (message.type === 'system' && message.subtype === 'init') {
           session.sessionId = message.session_id
           this.runtime = { cliVersion: message.claude_code_version || '' }
@@ -352,13 +378,19 @@ export class ClaudeAgentGateway extends CodexAgentGateway {
           if (!session.content && message.result) emit('text_delta', message.result)
           emit('usage', '', { inputTokens: message.usage?.input_tokens || 0, outputTokens: message.usage?.output_tokens || 0 })
         }
+        }
+      } finally {
+        if (idleTimer) clearTimeout(idleTimer)
       }
+      if (timedOut) throw new Error(`Claude Code 长时间无流式响应（超过 ${Math.max(1, Math.round(idleTimeoutMs / 1000))} 秒），已中止本次请求`)
       if (!result) throw new Error('Claude Code 连接提前结束，未返回完整结果')
       session.completed = true
       this.repository?.completeApproval?.(approval.id, { result: { backend: 'claude_sdk', outputStarted: session.outputStarted } })
       return snapshot()
     } catch (error) {
-      const failure = controller.signal.aborted || signal?.aborted ? new CodexCancelledError() : error
+      const failure = timedOut
+        ? new Error(`Claude Code 长时间无流式响应（超过 ${Math.max(1, Math.round(idleTimeoutMs / 1000))} 秒），已中止本次请求`)
+        : (controller.signal.aborted || signal?.aborted ? new CodexCancelledError() : error)
       if (approval?.id) this.repository?.completeApproval?.(approval.id, { error: failure.message })
       if (session.sessionId) this.repository?.upsertSession?.({ agentRunId, status: failure.name === 'CodexCancelledError' ? 'interrupted' : 'failed' })
       failure.codexPartialResult = snapshot()

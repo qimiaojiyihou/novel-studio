@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { seedFinalizedForeshadows } from './knowledge-repository.js'
 import { checkManuscript } from './manuscript-checks.js'
 import { COMPACT_HANDOFF_MODE, correctStateEvidence, stateEvidenceIssues } from './chapter-handoff.js'
+import { rebuildProjectWorldLedger } from './world-state-ledger.js'
 
 export const contentDigest = (value) => createHash('sha256').update(String(value)).digest('hex')
 const parse = (value) => JSON.parse(value || '{}')
@@ -140,6 +141,7 @@ export function createFinalizationRepository(db, { now = () => new Date().toISOS
         db.prepare("UPDATE agent_runs SET status = 'completed', completed_at = ?, updated_at = ? WHERE id = ?").run(now(), now(), runId)
       }
       patch(id, { status: 'completed', completed_at: now() })
+      rebuildProjectWorldLedger(db, record.project_id, { now })
       db.exec('RELEASE chapter_finalization_confirm')
     } catch (error) { db.exec('ROLLBACK TO chapter_finalization_confirm; RELEASE chapter_finalization_confirm'); throw error }
     return get(id)

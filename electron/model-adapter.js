@@ -244,6 +244,27 @@ export class GenerationCancelledError extends Error {
   }
 }
 
+const USAGE_STREAM_PROVIDERS = new Set(['openai', 'deepseek', 'mimo', 'grok', 'kimi'])
+
+export function normalizeModelUsage(raw = null) {
+  if (!raw || typeof raw !== 'object') return null
+  const num = (value) => {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0
+  }
+  const promptTokens = num(raw.promptTokens ?? raw.prompt_tokens ?? raw.inputTokens ?? raw.input_tokens)
+  const completionTokens = num(raw.completionTokens ?? raw.completion_tokens ?? raw.outputTokens ?? raw.output_tokens)
+  const cachedTokens = Math.max(
+    num(raw.cachedTokens ?? raw.cached_tokens),
+    num(raw.prompt_cache_hit_tokens),
+    num(raw.prompt_tokens_details?.cached_tokens),
+    num(raw.cache_read_input_tokens),
+  )
+  const totalTokens = num(raw.totalTokens ?? raw.total_tokens) || (promptTokens + completionTokens)
+  if (!promptTokens && !completionTokens && !totalTokens && !cachedTokens) return null
+  return { promptTokens, completionTokens, cachedTokens, totalTokens }
+}
+
 export function prepareModelTask(input) {
   const { task, modelProfile, apiKey } = input
   const provider = modelProfile?.provider || 'mock'
@@ -263,6 +284,15 @@ export function prepareModelTask(input) {
     mergedParameters.thinking = { type: 'disabled' }
     mergedParameters.temperature = 0.1
     mergedParameters.response_format = { type: 'json_object' }
+  }
+  if (
+    requestConfig.stream !== false
+    && task !== 'connection_test'
+    && USAGE_STREAM_PROVIDERS.has(provider)
+    && modelProfile?.settings?.includeUsage !== false
+    && !Object.hasOwn(mergedParameters, 'stream_options')
+  ) {
+    mergedParameters.stream_options = { include_usage: true }
   }
   const compiledPrompt = input.compiledPrompt || compilePrompt(input)
   const prepared = {
@@ -298,13 +328,15 @@ export function prepareModelTask(input) {
   return prepared
 }
 
-export function shapeModelResult(prepared, content, gateway = 'embedded') {
+export function shapeModelResult(prepared, content, gateway = 'embedded', usage = null) {
+  const normalizedUsage = normalizeModelUsage(usage)
   const base = {
     task: prepared.task,
     generatedAt: now(),
     execution: prepared.execution,
     gateway,
     model: prepared.modelProfile,
+    ...(normalizedUsage ? { usage: normalizedUsage } : {}),
     prompt: {
       template: prepared.promptSnapshot?.template || null,
       styles: prepared.promptSnapshot?.styles || null,
@@ -394,6 +426,7 @@ async function readSSEContent(response, signal, onDelta) {
   const decoder = new TextDecoder()
   let buffer = ''
   let content = ''
+  let usage = null
   let finished = false
 
   const consumeBlock = (block) => {
@@ -412,6 +445,8 @@ async function readSSEContent(response, signal, onDelta) {
     } catch {
       throw new Error('模型流返回了无法解析的数据')
     }
+    const parsedUsage = normalizeModelUsage(payload.usage)
+    if (parsedUsage) usage = parsedUsage
     for (const choice of payload.choices || []) {
       const delta = choice.delta?.content || ''
       if (!delta) continue
@@ -435,7 +470,7 @@ async function readSSEContent(response, signal, onDelta) {
   }
   buffer += decoder.decode()
   if (!finished && buffer.trim()) consumeBlock(buffer)
-  return content
+  return { content, usage }
 }
 
 async function requestRemote(prepared, signal, onDelta) {
@@ -459,16 +494,16 @@ async function requestRemote(prepared, signal, onDelta) {
     }
     const contentType = response.headers.get('content-type') || ''
     if (contentType.includes('text/event-stream')) {
-      const content = await readSSEContent(response, linkedSignal.signal, (delta) => { receivedContent = true; onDelta(delta) })
+      const { content, usage } = await readSSEContent(response, linkedSignal.signal, (delta) => { receivedContent = true; onDelta(delta) })
       if (!content) throw new Error(prepared.modelProfile.name + ' 没有返回可用内容')
-      return content
+      return { content, usage }
     }
     const payload = await response.json()
     const content = payload.choices?.[0]?.message?.content
     if (!content) throw new Error(prepared.modelProfile.name + ' 没有返回可用内容')
     receivedContent = true
     onDelta(content)
-    return content
+    return { content, usage: normalizeModelUsage(payload.usage) }
   } catch (error) {
     if (signal?.aborted) throw new GenerationCancelledError()
     if (linkedSignal.signal.aborted) throw retryableError('模型请求超时', { cause: error })
@@ -518,7 +553,7 @@ async function probeCompletion(modelProfile, apiKey, { stream, structured = fals
   prepared.stream = stream
   prepared.requestConfig = requestConfig
   if (structured) prepared.parameters = { ...prepared.parameters, response_format: { type: 'json_object' } }
-  const content = await requestRemote(prepared, undefined, () => {})
+  const { content } = await requestRemote(prepared, undefined, () => {})
   if (structured) parseJsonObject(content, '结构化输出探测')
   return { response: String(content).trim().slice(0, 80) }
 }
@@ -563,11 +598,11 @@ export async function runEmbeddedModelTask(prepared, { taskId = '', signal, onEv
   emit({ type: 'started' })
   try {
     const onDelta = (delta) => emit({ type: 'delta', delta })
-    const content = prepared.execution === 'mock'
-      ? await streamMock(prepared, signal, onDelta)
+    const raw = prepared.execution === 'mock'
+      ? { content: await streamMock(prepared, signal, onDelta), usage: null }
       : await requestRemote(prepared, signal, onDelta)
-    emit({ type: 'completed', content })
-    return shapeModelResult(prepared, content, 'embedded')
+    emit({ type: 'completed', content: raw.content, ...(raw.usage ? { usage: raw.usage } : {}) })
+    return shapeModelResult(prepared, raw.content, 'embedded', raw.usage)
   } catch (error) {
     if (error instanceof GenerationCancelledError || signal?.aborted) {
       emit({ type: 'cancelled' })
