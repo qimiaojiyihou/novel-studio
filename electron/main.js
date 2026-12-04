@@ -1,9 +1,10 @@
 import { ensureAntigravityProject } from './antigravity-project.js'
 import { findWindowsAntigravity } from './antigravity-desktop.js'
-import { taskAgentProfile, isTaskAgent } from './task-agent-profiles.js'
+import { taskAgentProfile, isTaskAgent, taskAgentProviderName, taskAgentProfileId } from './task-agent-profiles.js'
 import { PROMPT_SNAPSHOT_SCHEMA_VERSION } from './prompt-templates.js'
 import { loadSceneForeshadows, createManuscriptRecall } from './scene-foreshadow.js'
 import { chapterWritingScenes, compileChapterScene } from './chapter-scene-writing.js'
+import { loadWorldStateBeforeChapter } from './world-state-ledger.js'
 import { selectVoiceSamples, voicePassage } from './reference-voice.js'
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, safeStorage } from 'electron'
 import { createReaderPublisher } from './reader-publisher.js'
@@ -38,10 +39,9 @@ import { buildContextDelta } from './context-reuse.js'
 import { AgentEventBuffer } from './agent-event-buffer.js'
 import { createAuthoringRepository } from './authoring-repository.js'
 import { sentReferenceRules } from './reference-rules.js'
-import { generateComparison, generateComparisonCodex } from './reference-comparison.js'
-import { createReferenceNovelRepository, REFERENCE_GUIDE_LIMIT } from './reference-novels.js'
+import { createReferenceNovelRepository } from './reference-novels.js'
 import { readReferenceNovel, readReferenceText, readUploadedReference, browseReferenceNovel } from './reference-import.js'
-import { TEXT_PATCH_SCHEMA, assertProtectedText, inlineRevisionMessages } from './manuscript-patches.js'
+import { TEXT_PATCH_SCHEMA, inlineRevisionMessages } from './manuscript-patches.js'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   archiveProject,
@@ -96,6 +96,7 @@ import {
   getZhuqueApiKey,
   getZhuqueKeysStatus,
   listGenerationRecords,
+  getProjectUsageSummary,
   listAgentEvents,
   listAgentRuns,
   listApprovalRequests,
@@ -169,21 +170,14 @@ import {
   updateStoryChangeSelection,
   updateStoryChangeStatus,
 } from './database.js'
-import { manuscriptExport, parseManuscript } from './manuscript-formats.js'
 import { probeModelCapabilities } from './model-adapter.js'
 import { createModelGateway } from './model-gateway.js'
 import { normalizedTemplate, compilePrompt } from './prompt-compiler.js'
 import {
-  PROMPT_EVAL_BENCHMARK,
-  URBAN_SUSPENSE_BENCHMARK,
   buildReadinessReport,
   deterministicQualityChecks,
-  planningPromptProfile,
   qualityEvidenceExecution,
-  urbanSuspenseDeterministicEvaluation,
 } from './creative-quality.js'
-import { aggregatePromptEvalResults, scorePromptEvalCase, validatePromptEvalSuite } from './prompt-evaluator.js'
-import { runWithStructuredOutputRetry } from './structured-output-retry.js'
 import { AgentRuntime, manuscriptLengthRange } from './agent-runtime.js'
 import { CodexAgentGateway, inspectCodexRuntime } from './codex-agent-gateway.js'
 import { QoderAgentGateway, inspectQoderRuntime } from './qoder-agent-gateway.js'
@@ -195,8 +189,16 @@ import { AgentGatewayRouter, agentProviderLabel, agentProviderModel, agentProvid
 import { createCodexBookWorkspace, createCodexProjectMirror, findCodexBookWorkspace, removeCodexBookWorkspace } from './codex-project-mirror.js'
 import { codexTaskDisplayTitle } from './codex-task-label.js'
 import { projectForInlineTarget, sanitizeProjectDraftContext, isReferenceDraftTarget } from './inline-creative.js'
-import { planningBundleSchema } from './planning-bundle.js'
 import { WorkDesignSync } from './work-design-sync.js'
+import {
+  outputSchemaForTask,
+  codexGenerationOutput,
+  inlinePlanningInput,
+  createCandidateApplicator,
+} from './services/candidate-applicator.js'
+import { createBenchmarkRunner } from './services/benchmark-runner.js'
+import { createProjectIoService } from './services/project-io.js'
+import { createReferenceWorkflows } from './services/reference-workflows.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 let goServiceProcess = null
@@ -206,8 +208,6 @@ let goServiceAuthToken = ''
 let mainWindow = null
 let closeResponsePending = false
 let quitWasRequested = false
-const activeBenchmarkTasks = new Map()
-const activeBenchmarkControls = new Map()
 let codexGateway = null
 let codexComponents = null
 let codexModelCatalog = null
@@ -256,9 +256,14 @@ const nativeIpcMain = ipcMain
 const codexSessionModelApprovalProjects = new Set()
 
 const modelGateway = createModelGateway({
-  createTaskAgent: provider => provider === 'antigravity'
-    ? new AntigravityAgentGateway({ settingsProvider: loadCodexSettings })
-    : new CodexAgentGateway({ appPath: path.join(__dirname, '..'), resourcesPath: process.resourcesPath, managedRoot: codexComponents?.selectedRoot() }),
+  createTaskAgent: provider => {
+    const normalized = taskAgentProviderName(provider) || provider
+    if (normalized === 'antigravity') return new AntigravityAgentGateway({ settingsProvider: loadCodexSettings })
+    if (normalized === 'claude') return new ClaudeAgentGateway({ settingsProvider: loadCodexSettings })
+    if (normalized === 'grok') return new GrokAgentGateway({ settingsProvider: loadCodexSettings })
+    if (normalized === 'qoder') return new QoderAgentGateway({ settingsProvider: loadCodexSettings })
+    return new CodexAgentGateway({ appPath: path.join(__dirname, '..'), resourcesPath: process.resourcesPath, managedRoot: codexComponents?.selectedRoot() })
+  },
   getGoRuntime: () => ({
     status: goServiceStatus,
     baseUrl: goServiceBaseUrl,
@@ -347,210 +352,76 @@ function repairMissingCodexBookWorkspaces() {
   }
 }
 
-function outputSchemaForTask(pack, task, candidateType = '', target = null) {
-  if (candidateType === 'foundation_bundle') return pack?.schemas?.foundationBundle || null
-  if (['planning_document_bundle', 'planning_entity_bundle', 'planning_chapter_bundle'].includes(candidateType)) return planningBundleSchema(target || {})
-  const keys = {
-    chapter_card: 'chapterCard',
-    scene_plan: 'scenePlan',
-    chapter_state_extract: 'chapterState',
-    quality_review: 'qualityReview',
-    story_change: 'storyChange',
-  }
-  if (task === 'chapter') {
-    return {
-      type: 'object',
-      required: ['manuscript'],
-      properties: { manuscript: { type: 'string', minLength: 1 } },
-      additionalProperties: false,
-    }
-  }
-  if (task === 'continuity_audit') {
-    return {
-      type: 'object',
-      required: ['issues', 'uncertain'],
-      properties: {
-        issues: { type: 'array' },
-        uncertain: { type: 'array' },
-      },
-      additionalProperties: false,
-    }
-  }
-  return pack?.schemas?.[keys[task]] || null
-}
+const { rewriteProtectedPassages, applyAgentCandidate } = createCandidateApplicator({
+  openDatabase,
+  createAuthoringRepository,
+  getAgentRun,
+  applyStoryChangeSet,
+  applyPlanningFoundationBundle,
+  loadPlanningCenter,
+  savePlanningDocument,
+  updatePlanningEntity,
+  updateChapter,
+  getWorkspaceChapter,
+  createRevision,
+  createKnowledgeCandidate,
+  getGenerationRecord,
+  createQualityReport,
+  deterministicQualityChecks,
+  qualityEvidenceExecution,
+  manuscriptLengthRange,
+})
 
-function codexGenerationOutput(result = {}) {
-  if (result.structuredOutput) return JSON.stringify(result.structuredOutput)
-  return String(result.content || '')
-}
+const {
+  runBenchmark,
+  pauseBenchmark,
+  resumeBenchmark,
+  cancelBenchmark,
+} = createBenchmarkRunner({
+  getAppPath: () => app.getAppPath(),
+  fallbackRootDir: path.join(__dirname, '..'),
+  createBenchmarkRun,
+  getBenchmarkRun,
+  updateBenchmarkRun,
+  startBenchmarkStep,
+  finishBenchmarkStep,
+  loadModelSettings,
+  loadWorkspaceSnapshot,
+  loadPlanningCenter,
+  loadKnowledgeCenter,
+  updateChapter,
+  updatePlanningEntity,
+  savePlanningDocument,
+  createKnowledgeCandidate,
+  resolveKnowledgeCandidate,
+  listQualityReports,
+  runGenerationTask: (event, payload, options) => runGenerationTask(event, payload, options),
+  reviewGenerationQuality: (event, payload, options) => reviewGenerationQuality(event, payload, options),
+  cancelModelTask: (taskId) => modelGateway.cancel(taskId),
+})
 
-function inlinePlanningInput({ step, workspace, planningCenter, chapter }) {
-  const target = step.input?.target || {}
-  const sectionNames = { foundation: '故事基础', world: '世界观', outline: '结构规划' }
-  if (target.kind === 'planning_document_bundle') {
-    const document = planningCenter.documents?.[target.targetId]
-    if (!document) throw new Error('整页生成对应的规划文档不存在')
-    const content = document.content || {}
-    const fields = Array.isArray(target.fields) ? target.fields : []
-    return {
-      scopeType: target.targetId,
-      scopeId: workspace.project.id,
-      sectionLabel: sectionNames[target.targetId] || '故事规划',
-      targetLabel: workspace.project.title,
-      fieldKey: 'documentBundle',
-      fieldLabel: target.fieldLabel || 'AI 补全本页',
-      currentValue: JSON.stringify(content),
-      nearbyContext: JSON.stringify({
-        requestedFields: fields.map((field) => ({ key: field.key, label: field.label, currentValue: field.originalValue })),
-        confirmedFields: Object.fromEntries(Object.entries(content)
-          .filter(([key, value]) => !target.fieldKeys?.includes(key) && String(value || '').trim())),
-      }),
-      boundaries: [
-        '一次完成当前规划页所有请求字段，字段之间必须形成同一套因果与设定体系。',
-        '已确认且未列入 requestedFields 的字段是受保护事实，不得改写。',
-        '只返回符合输出 Schema 的 JSON；不要返回说明、Markdown 或额外字段。',
-      ].join(''),
-    }
-  }
-  if (target.kind === 'planning_document') {
-    const document = planningCenter.documents?.[target.targetId]
-    if (!document) throw new Error('就地创作对应的规划文档不存在')
-    const content = document.content || {}
-    const nearby = { ...content }
-    delete nearby[target.fieldKey]
-    return {
-      scopeType: 'project',
-      scopeId: workspace.project.id,
-      sectionLabel: sectionNames[target.targetId] || '故事规划',
-      targetLabel: workspace.project.title,
-      fieldKey: target.fieldKey,
-      fieldLabel: target.fieldLabel || target.fieldKey,
-      currentValue: String(content[target.fieldKey] || ''),
-      nearbyContext: JSON.stringify(nearby),
-      boundaries: '只生成当前字段候选；遵守已确认项目事实、世界硬规则和章节边界。',
-    }
-  }
-  if (target.kind === 'planning_chapter_bundle') {
-    if (!chapter || chapter.id !== target.targetId) throw new Error('整章规划对应的章节不存在')
-    const fields = Array.isArray(target.fields) ? target.fields : []
-    const content = { ...(chapter.card || {}), scenePlan: chapter.scenePlan || {} }
-    return {
-      scopeType: 'chapter',
-      scopeId: chapter.id,
-      sectionLabel: '章节规划',
-      targetLabel: `第 ${chapter.chapter_no || chapter.chapterNo || 1} 章《${chapter.title}》`,
-      fieldKey: 'chapterBundle',
-      fieldLabel: target.fieldLabel || 'AI 补全本章',
-      currentValue: JSON.stringify(content),
-      nearbyContext: JSON.stringify({
-        requestedFields: fields.map((field) => ({ key: field.key, label: field.label, currentValue: field.originalValue })),
-        confirmedFields: Object.fromEntries(Object.entries(content)
-          .filter(([key, value]) => !target.fieldKeys?.includes(key) && (typeof value === 'object' ? Object.keys(value || {}).length : String(value || '').trim()))),
-      }),
-      boundaries: [
-        '一次完成当前章节规划的所有请求字段；目标、阻力、转折、回报、代价、结尾与场景计划必须形成同一条因果链。',
-        '场景计划使用可读文本，逐场写清进入状态、目标、阻力、行动、转折与退出状态。',
-        '已确认且未列入 requestedFields 的字段是受保护事实，不得改写；不得越过已确认章节结尾。',
-        '只返回符合输出 Schema 的 JSON；不要返回说明、Markdown 或额外字段。',
-      ].join(''),
-    }
-  }
-  if (target.kind === 'planning_entity_bundle') {
-    const entity = [...(planningCenter.characters || []), ...(planningCenter.worldElements || []), ...(planningCenter.volumes || [])]
-      .find((item) => item.id === target.targetId)
-    if (!entity) throw new Error('整卡生成对应的规划对象不存在')
-    const fields = Array.isArray(target.fields) ? target.fields : []
-    return {
-      scopeType: entity.kind === 'volume' ? 'volume' : 'project',
-      scopeId: entity.kind === 'volume' ? entity.id : workspace.project.id,
-      sectionLabel: entity.kind === 'character' ? '人物与关系' : entity.kind === 'world' ? '世界观' : '分卷规划',
-      targetLabel: entity.title,
-      fieldKey: 'entityBundle',
-      fieldLabel: target.fieldLabel || 'AI 补全整卡',
-      currentValue: JSON.stringify({ title: entity.title, ...(entity.data || {}) }),
-      nearbyContext: JSON.stringify({
-        requestedFields: fields.map((field) => ({ key: field.key, label: field.label, currentValue: field.originalValue })),
-        confirmedFields: Object.fromEntries(Object.entries({ title: entity.title, ...(entity.data || {}) })
-          .filter(([key, value]) => !target.fieldKeys?.includes(key) && String(value || '').trim())),
-      }),
-      boundaries: [
-        '一次完成当前卡片所有请求字段，字段之间必须互相一致。',
-        '已确认且未列入 requestedFields 的字段是受保护事实，不得改写。',
-        '只返回符合输出 Schema 的 JSON；不要返回说明、Markdown 或额外字段。',
-      ].join(''),
-    }
-  }
-  if (target.kind === 'planning_entity') {
-    const entity = [...(planningCenter.characters || []), ...(planningCenter.worldElements || []), ...(planningCenter.volumes || [])]
-      .find((item) => item.id === target.targetId)
-    if (!entity) throw new Error('就地创作对应的规划对象不存在')
-    const currentValue = target.fieldKey === 'title' ? entity.title : entity.data?.[target.fieldKey]
-    const nearby = { title: entity.title, ...(entity.data || {}) }
-    delete nearby[target.fieldKey]
-    return {
-      scopeType: entity.kind === 'volume' ? 'volume' : 'project',
-      scopeId: entity.kind === 'volume' ? entity.id : workspace.project.id,
-      sectionLabel: entity.kind === 'character' ? '人物与关系' : entity.kind === 'world' ? '世界观' : '分卷规划',
-      targetLabel: entity.title,
-      fieldKey: target.fieldKey,
-      fieldLabel: target.fieldLabel || target.fieldKey,
-      currentValue: String(currentValue || ''),
-      nearbyContext: JSON.stringify(nearby),
-      boundaries: '只生成当前字段候选；不得改写该对象其他已确认字段。',
-    }
-  }
-  if (target.kind === 'chapter_field') {
-    const currentValue = target.fieldKey === 'title' ? chapter?.title : chapter?.card?.[target.fieldKey]
-    return {
-      scopeType: 'chapter',
-      scopeId: chapter?.id || '',
-      sectionLabel: '章节规划',
-      targetLabel: `第 ${chapter?.chapterNo || chapter?.chapter_no || 1} 章《${chapter?.title || '未命名章节'}》`,
-      fieldKey: target.fieldKey,
-      fieldLabel: target.fieldLabel || target.fieldKey,
-      currentValue: String(currentValue || ''),
-      nearbyContext: JSON.stringify(chapter?.card || {}),
-      boundaries: '只生成当前章节字段候选；不得越过本章已确认结尾。',
-    }
-  }
-  if (target.kind === 'project_brief_draft') {
-    const draft = sanitizeProjectDraftContext(target.draftContext)
-    const nearby = { ...draft }
-    delete nearby[target.fieldKey]
-    return {
-      scopeType: 'project',
-      scopeId: workspace.project.id,
-      sectionLabel: '待保存项目信息',
-      targetLabel: draft.title || workspace.project.title,
-      fieldKey: target.fieldKey,
-      fieldLabel: target.fieldLabel || target.fieldKey,
-      currentValue: String(draft[target.fieldKey] || ''),
-      nearbyContext: JSON.stringify(nearby),
-      boundaries: `这是尚未保存的项目表单。本次候选必须以待保存题材“${draft.genre || '未指定'}”为准；只返回可直接填入当前字段的最终文本，不解释流程，不沿用正式项目中已经被本表单替换的旧题材。`,
-    }
-  }
-  if (step.task === 'planning_field') {
-    return {
-      scopeType: target.scopeType || 'project',
-      scopeId: target.scopeId || workspace.project.id,
-      sectionLabel: '当前编辑表单',
-      targetLabel: target.fieldLabel || '当前草稿',
-      fieldKey: target.fieldKey,
-      fieldLabel: target.fieldLabel || target.fieldKey,
-      currentValue: String(target.draftValue || ''),
-      nearbyContext: '',
-      boundaries: '这是尚未保存的编辑器草稿。只返回当前字段可填入的候选文本，不把草稿内容升级为已确认项目事实。',
-    }
-  }
-  return undefined
-}
+const { exportProjectFile, importProjectFile } = createProjectIoService({
+  dialogOptions: (method, options) => dialogOptions(method, options),
+  loadWorkspace,
+  exportProjectBackup,
+  restoreProjectBackupData,
+  importManuscriptData,
+})
 
-function rewriteProtectedPassages(task, intent, projectId, chapter) {
-  if (task !== 'chapter' || intent !== 'rewrite' || !chapter?.id) return []
-  const digest = createHash('sha256').update(chapter.manuscript || '').digest('hex')
-  return createAuthoringRepository(openDatabase()).protections({ projectId, chapterId: chapter.id })
-    .filter(range => range.source_digest === digest).map(range => range.text)
-}
+const {
+  runReferenceComparison,
+  stopReferenceComparison,
+  analyzeImportedReferences,
+} = createReferenceWorkflows({
+  openDatabase,
+  getUserDataPath: () => app.getPath('userData'),
+  bookAgentSettings: (projectId) => bookAgentSettings(projectId),
+  bookModels: (projectId) => bookModels(projectId),
+  getModelApiKey,
+  getCodexGateway: () => codexGateway,
+  getModelGateway: () => modelGateway,
+  runGenerationTask: (event, payload, options) => runGenerationTask(event, payload, options),
+})
 
 async function prepareCodexPrompt({ run, step, extra = {} }) {
   const inlineAction = run.workflowId === 'inline-action' ? step.input || {} : null
@@ -579,6 +450,25 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
   const previousChapters = new Map(scenes.length ? workspace.chapters.filter(c => c.chapter_no < chapter.chapter_no).map(c => [c.chapter_no, c.manuscript]) : [])
   const recallManuscript = scenes.length ? createManuscriptRecall(previousChapters, planningCenter?.characters?.map(c => c.title)) : null
   const sceneProfile = scenes.length ? openDatabase().prepare('SELECT max_context_chars, context_budget_unlimited FROM context_profiles WHERE project_id=?').get(run.projectId) : null
+  const sceneDependencies = scenes.length ? buildGenerationContext({
+    projectId: run.projectId,
+    chapterId: run.chapterId,
+    creativePackVersion: run.creativePack?.version,
+    instruction: step.input?.instruction || '',
+    styleText: promptContext?.style?.mergedText,
+    task: step.task,
+    intent,
+    sceneDependenciesOnly: true,
+  }) : null
+  const sceneStyleSamples = scenes.length
+    ? openDatabase().prepare('SELECT text, reason FROM author_style_samples WHERE project_id = ? AND active = 1 ORDER BY updated_at DESC LIMIT 4').all(run.projectId)
+    : []
+  const sceneManualHandoffNote = scenes.length
+    ? (sceneDependencies?.items?.find(item => item.targetKey.endsWith(':manual-handoff-index'))?.text || '')
+    : ''
+  const sceneWorldLedger = scenes.length
+    ? loadWorldStateBeforeChapter(openDatabase(), run.projectId, chapter.chapter_no)
+    : null
   const longContext = referenceAnalysis || scenes.length ? null : buildGenerationContext({
     projectId: run.projectId,
     chapterId: run.chapterId,
@@ -812,7 +702,8 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
   const previousEnding = scenes.length ? workspace.chapters.find(item => item.chapter_no === chapter.chapter_no - 1)?.manuscript?.slice(-1800) || '' : ''
   // The parent is a local assembly record. Only its children are model requests.
   const recordSnapshot = scenes.length ? { schemaVersion: compiled.snapshot.schemaVersion, template: compiled.snapshot.template,
-    sceneCount: scenes.length, messages: [], referenceRules: [], voiceSamples: [], estimatedChars: 0 } : compiled.snapshot
+    sceneCount: scenes.length, messages: [], referenceRules: [], voiceSamples: [], estimatedChars: 0,
+    contextSources: sceneDependencies?.sources || [], contextDiagnostics: sceneDependencies?.diagnostics || null } : compiled.snapshot
   const generationRecord = startGenerationRecord({
     taskId: `codex-${run.id}-${step.id}-${Date.now()}`,
     projectId: run.projectId,
@@ -845,6 +736,7 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
     prepareScene: scenes.length ? (index, preceding, retryOfId, lengthDraft, precedingScenes) => {
       const sceneTitle = `${displayTitle} · 第${index + 1}场 ${String(scenes[index].title || `场景 ${index + 1}`).slice(0, 120)}`
       const snapshot = compileChapterScene({ input: promptInput, scenes, index, previousEnding, preceding, precedingScenes, lengthDraft, foreshadows, recallManuscript, previousManuscript: no => previousChapters.get(no),
+        worldLedger: sceneWorldLedger, authorStyleSamples: sceneStyleSamples, manualHandoffNote: sceneManualHandoffNote,
         targetLength: lengthRange?.target, displayTitle: sceneTitle, outputSchema: compiled.snapshot.outputSchema,
         maxChars: sceneProfile?.context_budget_unlimited ? undefined : sceneProfile?.max_context_chars })
       snapshot.outputSchema = compiled.snapshot.outputSchema
@@ -890,6 +782,7 @@ async function completeCodexGeneration({ prepared, result, error, status, attemp
       createdAt: event.createdAt || '',
     })),
     executionBackend: result?.backend || agentProviderBackend(prepared.agentProvider),
+    usage: result?.usage || null,
     executionSnapshot: {
       backend: result?.backend || agentProviderBackend(prepared.agentProvider),
       model: result?.modelSnapshot || null,
@@ -986,206 +879,6 @@ async function runAgentAppModel({ run, step, eventContext, extra, signal }) {
     attemptCount: extra.structuredRepair?.attempt || 1,
   })
   } finally { signal?.removeEventListener('abort',cancel) }
-}
-
-async function applyAgentCandidate({ run, candidate, applyOptions = {} }) {
-  const refreshedRun = getAgentRun(run.id)
-  const sourceStep = refreshedRun?.steps.find((step) => step.id === candidate.stepId)
-  const inlineTarget = run.workflowId === 'inline-action' ? sourceStep?.input?.target || null : null
-  const inlineIntent = run.workflowId === 'inline-action' ? sourceStep?.input?.intent || 'draft' : 'draft'
-  if (candidate.artifactType === 'renderer_draft') return
-  if (candidate.artifactType === 'story_change_set') {
-    const changeSetId = inlineTarget?.targetId || ''
-    if (!changeSetId) throw new Error('设定联动候选缺少变更集目标')
-    applyStoryChangeSet({ changeSetId, excludeAgentCandidateId: candidate.id })
-    return
-  }
-  if (candidate.artifactType === 'foundation_bundle') {
-    applyPlanningFoundationBundle({ projectId: run.projectId, ...candidate.payload })
-    return
-  }
-  if (candidate.artifactType === 'planning_document_bundle') {
-    if (inlineTarget?.kind !== 'planning_document_bundle') throw new Error('整页候选缺少规划文档目标')
-    const planningCenter = loadPlanningCenter(run.projectId)
-    const document = planningCenter.documents?.[inlineTarget.targetId]
-    if (!document) throw new Error('整页候选对应的规划文档不存在')
-    const fields = Array.isArray(candidate.payload?.fields) ? candidate.payload.fields : []
-    const requestedKeys = Array.isArray(applyOptions.fieldKeys) && applyOptions.fieldKeys.length
-      ? new Set(applyOptions.fieldKeys.map(String))
-      : new Set(fields.map((field) => field.key))
-    const selected = fields.filter((field) => requestedKeys.has(field.key))
-    if (!selected.length) throw new Error('请至少选择一个需要写入的字段')
-    const content = { ...(document.content || {}) }
-    selected.forEach((field) => { content[field.key] = String(field.candidateValue || '').trim() })
-    savePlanningDocument({ projectId: run.projectId, kind: inlineTarget.targetId, content })
-    return
-  }
-  if (candidate.artifactType === 'planning_entity_bundle') {
-    if (inlineTarget?.kind !== 'planning_entity_bundle') throw new Error('整卡候选缺少规划卡片目标')
-    const planningCenter = loadPlanningCenter(run.projectId)
-    const entity = [...(planningCenter.characters || []), ...(planningCenter.worldElements || []), ...(planningCenter.volumes || [])]
-      .find((item) => item.id === inlineTarget.targetId)
-    if (!entity) throw new Error('整卡候选对应的规划卡片不存在')
-    const fields = Array.isArray(candidate.payload?.fields) ? candidate.payload.fields : []
-    const requestedKeys = Array.isArray(applyOptions.fieldKeys) && applyOptions.fieldKeys.length
-      ? new Set(applyOptions.fieldKeys.map(String))
-      : new Set(fields.map((field) => field.key))
-    const selected = fields.filter((field) => requestedKeys.has(field.key))
-    if (!selected.length) throw new Error('请至少选择一个需要写入的字段')
-    const data = {}
-    let title
-    selected.forEach((field) => {
-      if (field.key === 'title') title = String(field.candidateValue || '').trim()
-      else data[field.key] = String(field.candidateValue || '').trim()
-    })
-    updatePlanningEntity({ id: entity.id, ...(title ? { title } : {}), data })
-    return
-  }
-  if (candidate.artifactType === 'planning_chapter_bundle') {
-    if (inlineTarget?.kind !== 'planning_chapter_bundle') throw new Error('整章规划候选缺少章节目标')
-    const planningCenter = loadPlanningCenter(run.projectId)
-    const chapter = planningCenter.chapters.find((item) => item.id === inlineTarget.targetId)
-    if (!chapter) throw new Error('整章规划候选对应的章节不存在')
-    const fields = Array.isArray(candidate.payload?.fields) ? candidate.payload.fields : []
-    const requestedKeys = Array.isArray(applyOptions.fieldKeys) && applyOptions.fieldKeys.length
-      ? new Set(applyOptions.fieldKeys.map(String))
-      : new Set(fields.map((field) => field.key))
-    const selected = fields.filter((field) => requestedKeys.has(field.key))
-    if (!selected.length) throw new Error('请至少选择一个需要写入的章节规划字段')
-    const card = { ...(chapter.card || {}) }
-    let scenePlan
-    selected.forEach((field) => {
-      const value = String(field.candidateValue || '').trim()
-      if (field.key === 'scenePlan') scenePlan = value
-      else card[field.key] = value
-    })
-    updateChapter({ id: chapter.id, card, ...(scenePlan === undefined ? {} : { scenePlan }) })
-    return
-  }
-  if (candidate.artifactType === 'planning_field') {
-    const text = String(candidate.payload?.text || '').trim()
-    if (!text || !inlineTarget) throw new Error('规划字段候选缺少目标或内容')
-    const planningCenter = loadPlanningCenter(run.projectId)
-    if (inlineTarget.kind === 'planning_document') {
-      const document = planningCenter.documents?.[inlineTarget.targetId]
-      if (!document) throw new Error('规划文档不存在')
-      savePlanningDocument({
-        projectId: run.projectId,
-        kind: inlineTarget.targetId,
-        content: { ...(document.content || {}), [inlineTarget.fieldKey]: text },
-      })
-      return
-    }
-    if (inlineTarget.kind === 'planning_entity') {
-      const entity = [...(planningCenter.characters || []), ...(planningCenter.worldElements || []), ...(planningCenter.volumes || [])]
-        .find((item) => item.id === inlineTarget.targetId)
-      if (!entity) throw new Error('规划对象不存在')
-      updatePlanningEntity(inlineTarget.fieldKey === 'title'
-        ? { id: entity.id, title: text }
-        : { id: entity.id, data: { [inlineTarget.fieldKey]: text } })
-      return
-    }
-    if (inlineTarget.kind === 'chapter_field') {
-      const chapter = getWorkspaceChapter({ projectId: run.projectId, chapterId: inlineTarget.targetId })
-      if (!chapter) throw new Error('章节不存在')
-      updateChapter(inlineTarget.fieldKey === 'title'
-        ? { id: chapter.id, title: text }
-        : { id: chapter.id, card: { ...(chapter.card || {}), [inlineTarget.fieldKey]: text } })
-      return
-    }
-    throw new Error('规划字段候选目标不支持持久化')
-  }
-  if (candidate.artifactType === 'chapter_card') {
-    updateChapter({
-      id: run.chapterId,
-      card: {
-        ...candidate.payload,
-        boundaryMode: candidate.payload.boundaryMode || (run.creativePack?.version === '1.3.0' ? 'semantic' : 'exact'),
-        targetLength: manuscriptLengthRange(run.modelRoutes?.targetLength)?.target || 2000,
-      },
-    })
-    return
-  }
-  if (candidate.artifactType === 'scene_plan') {
-    updateChapter({ id: run.chapterId, scenePlan: candidate.payload })
-    return
-  }
-  if (candidate.artifactType === 'manuscript') {
-    const chapter = getWorkspaceChapter({ projectId: run.projectId, chapterId: run.chapterId })
-    const generated = String(candidate.payload.manuscript || '')
-    const offset = Math.max(0, Math.min(Number(inlineTarget?.cursorOffset ?? chapter?.manuscript?.length ?? 0), String(chapter?.manuscript || '').length))
-    const manuscript = inlineIntent === 'continue'
-      ? String(chapter?.manuscript || '').slice(0, offset) + generated + String(chapter?.manuscript || '').slice(offset)
-      : generated
-    const protectedRanges = createAuthoringRepository(openDatabase()).protections({ projectId: run.projectId, chapterId: run.chapterId })
-      .filter(item => item.source_digest === createHash('sha256').update(String(chapter?.manuscript || '')).digest('hex'))
-    assertProtectedText(manuscript, protectedRanges)
-    if (chapter?.manuscript !== manuscript) {
-      createRevision({ chapterId: run.chapterId, content: chapter?.manuscript || '', source: 'before-agent-accept' })
-      updateChapter({ id: run.chapterId, manuscript })
-    }
-    return
-  }
-  if (candidate.artifactType === 'manuscript_selection') {
-    const chapter = getWorkspaceChapter({ projectId: run.projectId, chapterId: run.chapterId })
-    if (!chapter || !inlineTarget) throw new Error('局部重写缺少章节目标')
-    const source = String(chapter.manuscript || '')
-    const from = Math.max(0, Math.min(Number(inlineTarget.selectionFrom), source.length))
-    const to = Math.max(from, Math.min(Number(inlineTarget.selectionTo), source.length))
-    const replacement = String(candidate.payload?.text || '')
-    const manuscript = source.slice(0, from) + replacement + source.slice(to)
-    const protectedRanges = createAuthoringRepository(openDatabase()).protections({ projectId: run.projectId, chapterId: run.chapterId })
-      .filter(item => item.source_digest === createHash('sha256').update(source).digest('hex'))
-    assertProtectedText(manuscript, protectedRanges)
-    createRevision({ chapterId: run.chapterId, content: source, source: 'before-agent-selection-accept' })
-    updateChapter({ id: run.chapterId, manuscript })
-    return
-  }
-  if (candidate.artifactType === 'chapter_state') {
-    createKnowledgeCandidate({
-      projectId: run.projectId,
-      chapterId: run.chapterId,
-      task: 'chapter_state_extract',
-      payload: candidate.payload,
-      model: { provider: run.actualBackend || run.executionMode },
-    })
-    return
-  }
-  if (candidate.artifactType === 'continuity_audit') {
-    createKnowledgeCandidate({
-      projectId: run.projectId,
-      chapterId: run.chapterId,
-      task: 'continuity_audit',
-      payload: candidate.payload,
-      model: { provider: run.actualBackend || run.executionMode },
-    })
-    return
-  }
-  if (candidate.artifactType === 'quality_review') {
-    const sourceGeneration = getGenerationRecord(inlineTarget?.sourceGenerationId || '')
-    if (!sourceGeneration || sourceGeneration.projectId !== run.projectId) throw new Error('质量评审缺少有效生成记录')
-    const chapter = getWorkspaceChapter({ projectId: run.projectId, chapterId: run.chapterId })
-    const codexBackends = new Set(['codex_acp', 'codex_exec', 'qoder_acp', 'claude_sdk', 'grok_acp', 'antigravity_acp'])
-    const sourceRemote = codexBackends.has(sourceGeneration.executionBackend)
-      || qualityEvidenceExecution(sourceGeneration, 'remote') === 'remote'
-    const reviewerRemote = codexBackends.has(candidate.evidence?.executionBackend)
-    createQualityReport({
-      projectId: run.projectId,
-      chapterId: run.chapterId,
-      generationRecordId: sourceGeneration.id,
-      deterministicChecks: deterministicQualityChecks({
-        task: sourceGeneration.task,
-        output: sourceGeneration.output,
-        chapter,
-        targetLength: run.modelRoutes?.targetLength,
-      }),
-      modelReview: candidate.payload,
-      execution: sourceRemote && reviewerRemote ? 'remote' : 'mock',
-      repaired: sourceGeneration.intent === 'repair',
-    })
-    return
-  }
-  throw new Error(`候选类型暂不支持写入：${candidate.artifactType}`)
 }
 
 async function initializeCodexIntegration() {
@@ -1756,7 +1449,7 @@ async function runGenerationTask(event, payload = {}, { retryOfId = '', benchmar
     retryOfId,
     intent,
     parentGenerationId: payload.parentGenerationId || null,
-    executionBackend: isTaskAgent(modelProfile?.provider) ? agentProviderBackend(modelProfile.provider) : payload.executionBackend || '',
+    executionBackend: isTaskAgent(modelProfile?.provider) ? agentProviderBackend(taskAgentProviderName(modelProfile.provider)) : payload.executionBackend || '',
     agentRunId: payload.agentRunId || null,
     agentStepId: payload.agentStepId || null,
   })
@@ -1788,7 +1481,8 @@ async function runGenerationTask(event, payload = {}, { retryOfId = '', benchmar
       attemptCount: result.attemptCount || 1,
       events: recordEvents,
       executionBackend: result.backend || '',
-      executionSnapshot: { backend: result.backend || result.execution || 'app_model', model: result.modelSnapshot || result.model || modelProfile?.model || null },
+      usage: result.usage || null,
+      executionSnapshot: { backend: result.backend || result.execution || 'app_model', model: result.modelSnapshot || result.model || modelProfile?.model || null, ...(result.usage ? { usage: result.usage } : {}) },
     })
     return { ...result, generationRecordId: generationRecord.id, contextDiagnostics: compiledPrompt.snapshot.contextDiagnostics, intent, cursorOffset }
   } catch (error) {
@@ -1913,383 +1607,6 @@ async function repairQualityIssues(event, payload = {}) {
   })
 }
 
-function publishBenchmarkEvent(event, payload) {
-  if (event?.sender && !event.sender.isDestroyed()) event.sender.send('benchmark:event', payload)
-}
-
-function promptEvalSuite() {
-  const candidates = [
-    path.join(app.getAppPath(), 'research', 'prompt-eval-cases.json'),
-    path.join(__dirname, '..', 'research', 'prompt-eval-cases.json'),
-  ]
-  const filePath = candidates.find((candidate) => fs.existsSync(candidate))
-  if (!filePath) throw new Error('提示词评测集文件缺失')
-  return validatePromptEvalSuite(JSON.parse(fs.readFileSync(filePath, 'utf8')))
-}
-
-function benchmarkCancelledError() {
-  return Object.assign(new Error('基准运行已取消'), { name: 'GenerationCancelledError' })
-}
-
-async function waitForBenchmarkControl(runId, event) {
-  const control = activeBenchmarkControls.get(runId)
-  if (!control) return
-  if (control.cancelled) throw benchmarkCancelledError()
-  let published = false
-  while (control.paused) {
-    if (!published) {
-      publishBenchmarkEvent(event, { runId, type: 'paused', run: getBenchmarkRun(runId) })
-      published = true
-    }
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    if (control.cancelled) throw benchmarkCancelledError()
-  }
-}
-
-function promptEvalGenerationPayload(run, definition) {
-  const chapter = loadWorkspaceSnapshot(run.projectId).chapters[0]
-  const input = definition.input || {}
-  const requiredScenes = (input.requiredScenes || ['评测场景']).map((title, index) => ({
-    id: `S${index + 1}`,
-    title,
-    goal: `完成“${title}”中的具体目标`,
-    result: index === (input.requiredScenes || ['评测场景']).length - 1 ? '停在评测边界' : '状态变化并进入下一场',
-  }))
-  updateChapter({
-    id: chapter.id,
-    manuscript: input.textFact || input.draft || '',
-    card: {
-      goal: definition.title,
-      protagonistGoal: input.sceneGoal || '完成当前案例指定的行动目标',
-      resistance: input.constraint || input.rule || input.openCost || '已确认边界限制当前行动',
-      turningPoint: '由人物行动或新信息触发局势变化',
-      payoff: '取得当前案例允许的进展',
-      cost: input.openCost || '行动压缩后续选择',
-      ending: input.ending || '严格停在当前评测案例指定的边界',
-      requiredScenes,
-    },
-  })
-  const instruction = [
-    `这是固定提示词回归案例“${definition.title}”。`,
-    `评测输入：${JSON.stringify(input)}`,
-    definition.task === 'continuity_audit' && input.canon
-      ? `来源声明：input.canon 是已确认设定，位置为“固定评测输入.canon”；input.draft 是当前正文，位置为“第 1 章评测正文”。`
-      : '',
-    '严格执行输入中的事实和边界，不解释评测过程。',
-  ].filter(Boolean).join('\n')
-  if (definition.task === 'rewrite') return {
-    runtimeTask: 'rewrite',
-    payload: { chapterId: chapter.id, modelProfileId: run.generatorProfileId, selectedText: input.selectedText || '', rewriteMode: input.mode || 'general', instruction },
-  }
-  if (definition.task === 'voice_audit') return {
-    runtimeTask: 'planning_field',
-    payload: {
-      chapterId: chapter.id,
-      modelProfileId: run.generatorProfileId,
-      promptProfile: 'generic',
-      planning: { scopeType: 'audit', fieldKey: 'voiceAudit', fieldLabel: '人物声音审计', targetLabel: '评测对白', currentValue: '', nearbyContext: JSON.stringify(input), boundaries: '审计必须从多维语言习惯判断，不依赖添加口头禅。' },
-      instruction: `${instruction}\n输出一份具体、可执行的人物声音区分审计。`,
-    },
-  }
-  return {
-    runtimeTask: definition.task,
-    payload: {
-      chapterId: chapter.id,
-      modelProfileId: run.generatorProfileId,
-      intent: definition.task === 'chapter' ? 'draft' : 'analysis',
-      instruction,
-    },
-  }
-}
-
-async function runBenchmark(event, payload = {}) {
-  const fixture = payload.fixtureId === PROMPT_EVAL_BENCHMARK.id ? PROMPT_EVAL_BENCHMARK : URBAN_SUSPENSE_BENCHMARK
-  const run = createBenchmarkRun({
-    generatorProfileId: payload.generatorProfileId,
-    reviewerProfileId: payload.reviewerProfileId || payload.generatorProfileId,
-    fixture,
-  })
-  const benchmarkProfiles = new Map(loadModelSettings().profiles
-    .filter(profile => isTaskAgent(profile.provider) && [run.generatorProfileId, run.reviewerProfileId].includes(profile.id))
-    .map(profile => [profile.id, profile]))
-  const totalSteps = fixture.id === PROMPT_EVAL_BENCHMARK.id ? promptEvalSuite().cases.length * 2 : 22
-  activeBenchmarkControls.set(run.id, { paused: false, cancelled: false })
-  updateBenchmarkRun(run.id, { status: 'running', summary: { completedSteps: 0, totalSteps, paused: false } })
-  publishBenchmarkEvent(event, { runId: run.id, type: 'started', run: getBenchmarkRun(run.id) })
-  let completedSteps = 0
-
-  const executeStep = async (stepKey, task, generationPayload, onComplete = null) => {
-    await waitForBenchmarkControl(run.id, event)
-    const step = startBenchmarkStep({ runId: run.id, stepKey, task, input: generationPayload })
-    const taskId = `benchmark-${run.id}-${step.position}`
-    activeBenchmarkTasks.set(run.id, taskId)
-    publishBenchmarkEvent(event, { runId: run.id, type: 'step-started', step: { ...step, taskId } })
-    try {
-      if (activeBenchmarkControls.get(run.id)?.cancelled) throw benchmarkCancelledError()
-      const execution = await runWithStructuredOutputRetry({
-        task,
-        payload: generationPayload,
-        // Keep one retry for transport/JSON truncation and one for schema-semantic repair.
-        // Some providers can return an empty JSON-mode response before a valid but
-        // contract-incomplete object, so a single shared retry is insufficient.
-        maxRetries: 2,
-        runAttempt: ({ attempt, payload: attemptPayload, retryOfId }) => {
-          const attemptTaskId = attempt === 1 ? taskId : `${taskId}-structured-retry-${attempt}`
-          activeBenchmarkTasks.set(run.id, attemptTaskId)
-          return runGenerationTask(event, {
-            ...attemptPayload,
-            taskId: attemptTaskId,
-            task,
-            projectId: run.projectId,
-          }, { retryOfId, benchmarkProfile: benchmarkProfiles.get(attemptPayload.modelProfileId) })
-        },
-        onRetry: ({ error, nextAttempt, retryOfId }) => {
-          publishBenchmarkEvent(event, {
-            runId: run.id,
-            type: 'step-retrying',
-            stepId: step.id,
-            task,
-            nextAttempt,
-            retryOfId,
-            error: error.message,
-          })
-        },
-      })
-      const result = execution.result
-      if (result.cancelled) throw Object.assign(new Error('基准运行已取消'), { name: 'GenerationCancelledError' })
-      if (onComplete) await onComplete(result)
-      const finished = finishBenchmarkStep(step.id, {
-        generationRecordId: result.generationRecordId,
-        output: execution.retryCount ? {
-          ...result,
-          structuredRetry: { count: execution.retryCount, retryOfId: execution.retryOfId },
-        } : result,
-      })
-      completedSteps += 1
-      publishBenchmarkEvent(event, { runId: run.id, type: 'step-completed', step: finished, completedSteps })
-      return result
-    } catch (error) {
-      finishBenchmarkStep(step.id, { status: error?.name === 'GenerationCancelledError' ? 'cancelled' : 'failed', error: error.message })
-      throw error
-    } finally {
-      activeBenchmarkTasks.delete(run.id)
-    }
-  }
-
-  try {
-    if (fixture.id === PROMPT_EVAL_BENCHMARK.id) {
-      const results = []
-      for (const definition of promptEvalSuite().cases) {
-        const prepared = promptEvalGenerationPayload(run, definition)
-        const generated = await executeStep(`eval-${definition.id}-generate`, prepared.runtimeTask, prepared.payload)
-        const output = generated.manuscript || generated.text || JSON.stringify(generated.card || generated.scenePlan || generated.stateSnapshot || generated.audit || {})
-        let scored = null
-        await executeStep(`eval-${definition.id}-review`, 'quality_review', {
-          chapterId: prepared.payload.chapterId,
-          modelProfileId: run.reviewerProfileId,
-          intent: 'analysis',
-          parentGenerationId: generated.generationRecordId,
-          evaluationCase: { id: definition.id, title: definition.title, assertions: definition.assertions },
-          sourceGeneration: { id: generated.generationRecordId, task: definition.task, intent: 'analysis', output },
-        }, (review) => {
-          scored = scorePromptEvalCase(definition, review.review?.assertionScores, {
-            execution: generated.execution === 'remote' && review.execution === 'remote' ? 'remote' : 'mock',
-            assertionEvidence: review.review?.assertionEvidence,
-            requireEvidence: true,
-            blockingIssues: review.review?.issues,
-          })
-          review.promptEvalScore = scored
-        })
-        results.push(scored)
-      }
-      const aggregate = aggregatePromptEvalResults(results)
-      const summary = {
-        completedSteps,
-        totalSteps,
-        results,
-        modelAverage: aggregate.average,
-        automaticPassed: aggregate.passed,
-        finalPassed: aggregate.passed,
-        verdict: aggregate.verdict,
-        execution: aggregate.execution,
-      }
-      const completed = updateBenchmarkRun(run.id, { status: 'completed', summary })
-      publishBenchmarkEvent(event, { runId: run.id, type: 'completed', run: completed })
-      return completed
-    }
-
-    for (const field of URBAN_SUSPENSE_BENCHMARK.planningFields) {
-      const center = loadPlanningCenter(run.projectId)
-      let targetType = 'document'
-      let targetId = field.scopeType
-      let currentValue = center.documents[field.scopeType]?.content?.[field.fieldKey] || ''
-      if (field.entityKind === 'character') {
-        targetType = 'entity'
-        targetId = center.characters[0].id
-        currentValue = center.characters[0].data[field.fieldKey] || ''
-      }
-      const planning = {
-        ...field,
-        targetType,
-        targetId,
-        targetLabel: field.entityKind === 'character' ? '林砚' : URBAN_SUSPENSE_BENCHMARK.project.title,
-        sectionLabel: field.scopeType,
-        currentValue,
-        nearbyContext: URBAN_SUSPENSE_BENCHMARK.project.idea,
-        boundaries: '医生只是嫌疑人；第一章尚未取得钥匙，第二章取得但不使用，第三章午夜首次使用且只使用一次；第三章停在门后第一次传出自己的声音和一个即时反应，不重复声音，不继续调查或解释来源。',
-      }
-      await executeStep(`planning-${field.fieldKey}`, 'planning_field', {
-        modelProfileId: run.generatorProfileId,
-        planning,
-        promptProfile: planningPromptProfile(planning),
-      }, async (result) => {
-        if (targetType === 'entity') {
-          const entity = loadPlanningCenter(run.projectId).characters.find((item) => item.id === targetId)
-          updatePlanningEntity({ id: targetId, data: { ...entity.data, [field.fieldKey]: result.text } })
-        } else {
-          const document = loadPlanningCenter(run.projectId).documents[targetId]
-          savePlanningDocument({ projectId: run.projectId, kind: targetId, content: { ...document.content, [field.fieldKey]: result.text } })
-        }
-      })
-    }
-
-    const chapters = loadWorkspaceSnapshot(run.projectId).chapters
-    const draftGenerations = []
-    for (const chapter of chapters) {
-      await executeStep(`chapter-${chapter.chapter_no}-card`, 'chapter_card', {
-        chapterId: chapter.id,
-        modelProfileId: run.generatorProfileId,
-      }, (result) => updateChapter({ id: chapter.id, card: result.card }))
-      await executeStep(`chapter-${chapter.chapter_no}-scenes`, 'scene_plan', {
-        chapterId: chapter.id,
-        modelProfileId: run.generatorProfileId,
-      }, (result) => updateChapter({ id: chapter.id, scenePlan: result.scenePlan }))
-      const manuscript = await executeStep(`chapter-${chapter.chapter_no}-draft`, 'chapter', {
-        chapterId: chapter.id,
-        intent: 'draft',
-        modelProfileId: run.generatorProfileId,
-      }, (result) => updateChapter({ id: chapter.id, manuscript: result.manuscript }))
-      draftGenerations.push(manuscript)
-
-      await waitForBenchmarkControl(run.id, event)
-      const qualityStep = startBenchmarkStep({ runId: run.id, stepKey: `chapter-${chapter.chapter_no}-quality`, task: 'quality_review', input: { generationRecordId: manuscript.generationRecordId } })
-      const qualityTaskId = `benchmark-${run.id}-quality-${chapter.chapter_no}`
-      activeBenchmarkTasks.set(run.id, qualityTaskId)
-      publishBenchmarkEvent(event, { runId: run.id, type: 'step-started', step: { ...qualityStep, taskId: qualityTaskId } })
-      try {
-        const report = await reviewGenerationQuality(event, {
-          generationRecordId: manuscript.generationRecordId,
-          reviewerProfileId: run.reviewerProfileId,
-          taskId: qualityTaskId,
-        }, { benchmarkProfile: benchmarkProfiles.get(run.reviewerProfileId) })
-        if (report.cancelled) throw benchmarkCancelledError()
-        const finished = finishBenchmarkStep(qualityStep.id, {
-          generationRecordId: report.reviewerGenerationRecordId,
-          qualityReportId: report.id,
-          output: report,
-        })
-        completedSteps += 1
-        publishBenchmarkEvent(event, { runId: run.id, type: 'step-completed', step: finished, completedSteps })
-      } catch (error) {
-        finishBenchmarkStep(qualityStep.id, { status: error?.name === 'GenerationCancelledError' ? 'cancelled' : 'failed', error: error.message })
-        throw error
-      } finally {
-        activeBenchmarkTasks.delete(run.id)
-      }
-
-      await executeStep(`chapter-${chapter.chapter_no}-state`, 'chapter_state_extract', {
-        chapterId: chapter.id,
-        modelProfileId: run.reviewerProfileId,
-      }, (result) => {
-        const candidate = createKnowledgeCandidate({
-          projectId: run.projectId,
-          chapterId: chapter.id,
-          task: 'chapter_state_extract',
-          payload: result.stateSnapshot,
-          model: result.model,
-        })
-        resolveKnowledgeCandidate({ id: candidate.id, status: 'accepted' })
-      })
-    }
-
-    const completedWorkspace = loadWorkspaceSnapshot(run.projectId)
-    const stateSnapshots = loadKnowledgeCenter(run.projectId).stateSnapshots
-    const completedPlanning = loadPlanningCenter(run.projectId)
-    const deterministicCrossEvaluation = urbanSuspenseDeterministicEvaluation({
-      chapters: completedWorkspace.chapters,
-      stateSnapshots,
-      hardRules: completedPlanning.documents?.world?.content?.hardRules || '',
-    })
-    const crossChapterSource = [
-      ...completedWorkspace.chapters.map((chapter) => `【第 ${chapter.chapter_no} 章《${chapter.title}》正文】\n${chapter.manuscript}`),
-      ...stateSnapshots.sort((left, right) => left.chapterNo - right.chapterNo)
-        .map((snapshot) => `【第 ${snapshot.chapterNo} 章章后状态】\n${JSON.stringify(snapshot.payload)}`),
-    ].join('\n\n')
-    let crossChapterScore = null
-    const lastDraft = draftGenerations.at(-1)
-    await executeStep('cross-chapter-quality', 'quality_review', {
-      chapterId: completedWorkspace.chapters.at(-1)?.id,
-      modelProfileId: run.reviewerProfileId,
-      intent: 'analysis',
-      parentGenerationId: lastDraft?.generationRecordId || '',
-      evaluationCase: {
-        id: URBAN_SUSPENSE_BENCHMARK.id,
-        title: '都市悬疑三章跨章连续性与边界',
-        assertions: URBAN_SUSPENSE_BENCHMARK.evaluationAssertions,
-      },
-      sourceGeneration: {
-        id: lastDraft?.generationRecordId || '',
-        task: 'chapter',
-        intent: 'analysis',
-        output: crossChapterSource,
-      },
-    }, (review) => {
-      crossChapterScore = scorePromptEvalCase(
-        { id: URBAN_SUSPENSE_BENCHMARK.id, assertions: URBAN_SUSPENSE_BENCHMARK.evaluationAssertions },
-        review.review?.assertionScores,
-        {
-          execution: review.execution,
-          assertionEvidence: review.review?.assertionEvidence,
-          requireEvidence: true,
-          scoreOverrides: deterministicCrossEvaluation.scores,
-          blockingIssues: review.review?.issues,
-        },
-      )
-      review.promptEvalScore = crossChapterScore
-      review.deterministicEvaluation = deterministicCrossEvaluation
-    })
-
-    const reports = listQualityReports({ projectId: run.projectId })
-    const remote = reports.length === 3 && reports.every((report) => report.execution === 'remote')
-    const automaticPassed = remote && reports.every((report) => report.aggregate.automaticPassed) && Boolean(crossChapterScore?.passed)
-    const summary = {
-      completedSteps,
-      totalSteps,
-      chapterCount: 3,
-      reportIds: reports.map((report) => report.id),
-      modelAverage: reports.length ? Number((reports.reduce((sum, report) => sum + Number(report.aggregate.modelAverage || 0), 0) / reports.length).toFixed(2)) : 0,
-      crossChapterScore,
-      deterministicCrossChecks: deterministicCrossEvaluation.checks,
-      automaticPassed,
-      finalPassed: false,
-      verdict: automaticPassed ? 'awaiting_human_review' : 'fail',
-      execution: remote ? 'remote' : 'mock',
-    }
-    const completed = updateBenchmarkRun(run.id, { status: 'completed', summary })
-    publishBenchmarkEvent(event, { runId: run.id, type: 'completed', run: completed })
-    return completed
-  } catch (error) {
-    const cancelled = error?.name === 'GenerationCancelledError'
-    const failed = updateBenchmarkRun(run.id, { status: cancelled ? 'cancelled' : 'failed', summary: { completedSteps, totalSteps, paused: false }, error: error.message })
-    publishBenchmarkEvent(event, { runId: run.id, type: cancelled ? 'cancelled' : 'failed', run: failed, error: error.message })
-    if (cancelled) return failed
-    throw error
-  } finally {
-    activeBenchmarkControls.delete(run.id)
-    activeBenchmarkTasks.delete(run.id)
-  }
-}
-
 function compilePromptPreview(payload = {}) {
   const workspace = loadWorkspace(payload.projectId)
   const chapter = workspace.chapters.find((item) => item.id === payload.chapterId) || workspace.chapters[0]
@@ -2321,73 +1638,8 @@ function compilePromptPreview(payload = {}) {
   })
 }
 
-const PROJECT_FILE_FORMATS = {
-  txt: { extension: 'txt', label: '纯文本', filters: [{ name: '纯文本', extensions: ['txt'] }] },
-  markdown: { extension: 'md', label: 'Markdown', filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }] },
-  docx: { extension: 'docx', label: 'Word 文档', filters: [{ name: 'Word 文档', extensions: ['docx'] }] },
-  json: { extension: 'novelstudio.json', label: 'Novel Studio 项目备份', filters: [{ name: 'Novel Studio 项目备份', extensions: ['json'] }] },
-}
-
-function safeFileName(value = '未命名小说') {
-  return String(value).trim().replace(/[<>:"/\\|?*\u0000-\u001F]/g, '-').replace(/[.\s]+$/g, '').slice(0, 80) || '未命名小说'
-}
-
 function dialogOptions(method, options) {
   return mainWindow && !mainWindow.isDestroyed() ? dialog[method](mainWindow, options) : dialog[method](options)
-}
-
-async function exportProjectFile(payload = {}) {
-  const format = String(payload.format || '').toLowerCase()
-  const formatInfo = PROJECT_FILE_FORMATS[format]
-  if (!formatInfo) throw new Error(`不支持的导出格式：${format}`)
-  const workspace = loadWorkspace(payload.projectId)
-  const content = format === 'json'
-    ? `${JSON.stringify(exportProjectBackup(workspace.project.id), null, 2)}\n`
-    : manuscriptExport(workspace, format)
-  const result = await dialogOptions('showSaveDialog', {
-    title: `导出${formatInfo.label}`,
-    defaultPath: `${safeFileName(workspace.project.title)}.${formatInfo.extension}`,
-    filters: formatInfo.filters,
-  })
-  if (result.canceled || !result.filePath) return { cancelled: true }
-  fs.writeFileSync(result.filePath, content)
-  return { cancelled: false, filePath: result.filePath, format }
-}
-
-function importFormatFromPath(filePath) {
-  const extension = path.extname(filePath).toLowerCase()
-  if (extension === '.docx') return 'docx'
-  if (extension === '.md' || extension === '.markdown') return 'markdown'
-  if (extension === '.json') return 'json'
-  return 'txt'
-}
-
-async function importProjectFile() {
-  const result = await dialogOptions('showOpenDialog', {
-    title: '导入小说正文或项目备份',
-    properties: ['openFile'],
-    filters: [
-      { name: '支持的小说与项目文件', extensions: ['txt', 'md', 'markdown', 'docx', 'json'] },
-      ...Object.values(PROJECT_FILE_FORMATS).map((item) => item.filters[0]),
-    ],
-  })
-  const filePath = result.filePaths?.[0]
-  if (result.canceled || !filePath) return { cancelled: true }
-  const stat = fs.statSync(filePath)
-  if (stat.size > 100 * 1024 * 1024) throw new Error('导入文件超过 100 MB，请拆分后重试')
-  const format = importFormatFromPath(filePath)
-  const parsed = parseManuscript(fs.readFileSync(filePath), {
-    format,
-    fallbackTitle: path.basename(filePath, path.extname(filePath)),
-  })
-  const imported = parsed.backup ? restoreProjectBackupData(parsed.backup) : importManuscriptData(parsed)
-  return {
-    cancelled: false,
-    filePath,
-    format,
-    mode: parsed.backup ? 'backup' : 'manuscript',
-    ...imported,
-  }
 }
 
 function registerAppHandler(channel, handler) {
@@ -2413,7 +1665,11 @@ function registerAppHandler(channel, handler) {
         && openDatabase().prepare("SELECT 1 FROM agent_runs WHERE project_id=? AND json_extract(model_routes_json,'$.creativeRequestId') IS NOT NULL AND status NOT IN ('completed','cancelled','failed','stale')").get(projectId)) {
         creativeInterface.assertTargetAvailable(projectId, value, { focusReference: channel === 'agent:start-inline' && !value.freshStart })
       }
-      return handler(event, payload)
+      const result = await handler(event, payload)
+      if (projectId && /:(update|delete|reorder|document-save|style-save|entity-update|restore|save-sample|manual-confirm|amendment-confirm)$/.test(channel)) {
+        invalidateCreativeDependencies(openDatabase(), projectId)
+      }
+      return result
     })
   }
   desktopHandlers.set(channel, execute)
@@ -2453,140 +1709,6 @@ async function initializeCreativeInterface() {
     changed: payload => publishCodexEvent('creative:changed', payload),
   })
   creativeServer = await startCreativeServer({ api:creativeInterface,library,directory,databasePath:getDatabaseInfo().path,buildId:CREATIVE_BUILD_ID })
-}
-
-const activeComparisons = new Map()
-
-async function runReferenceComparison(payload) {
-  const repo = createReferenceNovelRepository(openDatabase())
-  const resume = payload.comparisonId ? repo.resumeComparison(payload.projectId, payload.comparisonId) : null
-  const input = resume?.input || repo.comparisonInput(payload)
-  let comparisonId = payload.comparisonId || ''
-  let latestProgress
-  let comparisonGateway
-  let model
-  if (activeComparisons.has(payload.projectId)) throw new Error('本书已有一组盲评正在生成')
-  const controller = new AbortController()
-  activeComparisons.set(payload.projectId, controller)
-  try {
-    let generate
-    const selectedProfileId = payload.modelProfileId || (payload.backend === 'app' ? bookModels(payload.projectId).routes.planning_field : '')
-    const backend = resume?.model.provider || (payload.backend === 'app' ? taskAgentProfile(selectedProfileId)?.provider || 'app' : payload.backend)
-    if (backend === 'antigravity' && !resume?.model.profileId) {
-      const defaults = bookAgentSettings(payload.projectId)
-      comparisonGateway = new AntigravityAgentGateway({ settingsProvider: () => defaults })
-      const settings = resume?.model || {
-        provider: backend, model: agentProviderModel(defaults, backend), reasoningEffort: agentProviderReasoningEffort(defaults, backend),
-      }
-      const cwd = path.join(app.getPath('userData'), 'codex-diagnostics')
-      fs.mkdirSync(cwd, { recursive: true, mode: 0o700 })
-      const diagnostic = await comparisonGateway.testConnection({ cwd, ...settings })
-      model = { provider: backend, model: diagnostic.selected.model, reasoningEffort: diagnostic.selected.reasoningEffort }
-      if (!model.model) throw new Error('Antigravity 尚未返回可用于同场景盲评的模型')
-      generate = async (messages, signal) => {
-        signal.throwIfAborted()
-        const result = await comparisonGateway.prompt({
-          agentRunId: randomBytes(16).toString('hex'), agentStepId: 'blind-trial', messages, signal,
-          outputSchema: { type: 'object', required: ['text'], properties: { text: { type: 'string' } } },
-          settings: { ...model, isolatedScene: true },
-        })
-        return result.structuredOutput?.text
-      }
-    } else if (backend === 'codex') {
-      const defaults = bookAgentSettings(payload.projectId)
-      const settings = resume?.model || { model: agentProviderModel(defaults, 'codex'), reasoningEffort: agentProviderReasoningEffort(defaults, 'codex'), fastMode: Boolean(defaults.fastMode) }
-      if (!settings.model) throw new Error('请先在 Codex 设置中选择具体模型，以便各稿使用相同配置')
-      model = { provider: 'codex', ...settings }
-      generate = (messages, signal) => generateComparisonCodex(codexGateway, settings, messages, signal)
-    } else {
-      const settings = bookModels(payload.projectId)
-      const profile = settings.profiles.find(item => item.id === (resume?.model.profileId || payload.modelProfileId || settings.routes.planning_field) && item.enabled)
-      if (!profile?.model || !profile.baseUrl || profile.provider === 'mock') throw new Error('请选择已配置的应用模型')
-      if (resume && JSON.stringify(profile) !== JSON.stringify(resume.model.profileSnapshot)) throw new Error('这组盲评的模型配置已变化，请恢复配置后续接')
-      const apiKey = getModelApiKey(profile.id)
-      if (profile.provider !== 'local' && !apiKey) throw new Error('请先配置所选模型的 API Key')
-      model = { provider: profile.provider, model: profile.model, profileId: profile.id, profileSnapshot: profile }
-      generate = async (messages, signal) => {
-        if (signal.aborted) throw new Error('盲评已停止或超时')
-        const taskId = 'blind-' + randomBytes(16).toString('hex')
-        const cancel = () => { void modelGateway.cancel(taskId) }
-        signal.addEventListener('abort', cancel, { once: true })
-        try {
-          const result = await modelGateway.generate({ task: input.task === 'rewrite' ? 'rewrite' : 'chapter',
-            modelProfile: profile, apiKey, compiledPrompt: { messages, snapshot: {} } }, { taskId,
-            onPrepared: prepared => {
-              model.reasoningEffort = prepared.parameters.reasoning_effort || prepared.parameters.reasoning?.effort || ''
-              model.temperature = prepared.temperature
-            } })
-          if (result.execution === 'mock') throw new Error('盲评需要实际模型输出')
-          return result.text || result.manuscript
-        } finally { signal.removeEventListener('abort', cancel) }
-      }
-    }
-    await generateComparison(input, async messages => {
-      controller.signal.throwIfAborted()
-      const timeout = AbortSignal.timeout(5 * 60 * 1000)
-      const signal = AbortSignal.any([controller.signal, timeout])
-      try {
-        const text = await generate(messages, signal)
-        signal.throwIfAborted()
-        return text
-      } catch (error) {
-        if (controller.signal.aborted) throw new Error('盲评已停止')
-        if (timeout.aborted) throw new Error('单稿生成超过5分钟，请重试')
-        throw error
-      }
-    }, { order: resume?.order, outputs: resume?.outputs, save: async progress => {
-      latestProgress = progress
-      const saved = repo.storeComparison(input, model, progress, comparisonId)
-      comparisonId = saved.id
-    } })
-    return repo.comparison(payload.projectId, comparisonId)
-  } catch (error) {
-    if (!comparisonId || !latestProgress) throw error
-    return repo.storeComparison(input, model, latestProgress, comparisonId, error.message)
-  } finally {
-    activeComparisons.delete(payload.projectId)
-    await comparisonGateway?.shutdown()
-  }
-}
-
-const activeImportAnalyses = new Set()
-
-async function analyzeImportedReferences(event, payload, repo, result) {
-  const projectId = payload.projectId
-  if (!result.needsAnalysis || !['app_model', 'codex', 'antigravity'].includes(payload.analyzeWith)) return result
-  if (activeImportAnalyses.has(projectId)) return { ...result, analysisError: '本书已有分析正在运行，请稍后刷新资料。' }
-  activeImportAnalyses.add(projectId)
-  try {
-    const analysisPreset = payload.analysisPreset
-    const revision = result.guide?.revision || 0
-    const packet = repo.taskPacket({ projectId, analysisPreset })
-    let text
-    if (payload.analyzeWith === 'codex') {
-      const defaults = bookAgentSettings(payload.projectId)
-      const { messages } = compilePrompt({ task: 'planning_field', referenceStyleAnalysis: true, instruction: packet.instruction })
-      text = await generateComparisonCodex(codexGateway, {
-        model: agentProviderModel(defaults, 'codex'), reasoningEffort: agentProviderReasoningEffort(defaults, 'codex'), fastMode: Boolean(defaults.fastMode),
-      }, messages, AbortSignal.timeout(5 * 60 * 1000))
-    } else {
-      const generated = await runGenerationTask(event, {
-        taskId: 'reference-import-' + randomBytes(16).toString('hex'), task: 'planning_field', intent: 'analysis',
-        projectId, modelProfileId: payload.analyzeWith === 'antigravity' ? 'agent:antigravity' : payload.modelProfileId, referenceStyleAnalysis: true, referenceAnalysisPreset: analysisPreset,
-        referenceMode: 'analysis', referenceInputDigest: packet.inputDigest, referenceSourceDigest: packet.sourceDigest,
-      })
-      if (generated.execution === 'mock') throw new Error('请配置分析模型或选择 Codex 后再分析')
-      text = generated.text
-    }
-    text = String(text || '').trim()
-    if (!text || text.length > REFERENCE_GUIDE_LIMIT) throw new Error('模型返回内容为空或超过规范字数限制，请重新分析')
-    const draft = { projectId, mode: 'analysis', analysisPreset, inputDigest: packet.inputDigest, sourceDigest: packet.sourceDigest, revision, text }
-    return { ...repo.saveGuide(draft), generatedDraft: true }
-  } catch (error) {
-    return { ...repo.state(projectId), analysisError: error.message }
-  } finally {
-    activeImportAnalyses.delete(projectId)
-  }
 }
 
 function routingProject(projectId) {
@@ -2653,7 +1775,7 @@ function registerIpc() {
   ipcMain.handle('references:settings-save', (_event, payload) => createReferenceNovelRepository(openDatabase()).saveSettings(payload))
   ipcMain.handle('references:trial-save', (_event, payload) => createReferenceNovelRepository(openDatabase()).saveTrial(payload))
   ipcMain.handle('references:compare', (_event, payload) => runReferenceComparison(payload))
-  ipcMain.handle('references:compare-stop', (_event, payload) => { activeComparisons.get(payload.projectId)?.abort() })
+  ipcMain.handle('references:compare-stop', (_event, payload) => { stopReferenceComparison(payload.projectId) })
   ipcMain.handle('references:compare-read', (_event, payload) => createReferenceNovelRepository(openDatabase()).comparison(payload.projectId, payload.id))
   ipcMain.handle('references:compare-vote', (_event, payload) => createReferenceNovelRepository(openDatabase()).judgeComparison(payload))
   ipcMain.handle('references:guide-save', (_event, payload) => createReferenceNovelRepository(openDatabase()).saveGuide(payload))
@@ -3048,7 +2170,9 @@ function registerIpc() {
   })
   ipcMain.handle('chapter:finalize-get', (_event, payload = {}) => {
     const record = payload.id ? chapterFinalizer.repository.get(payload.id) : chapterFinalizer.repository.latest(payload.chapterId)
-    if (record) invalidateCreativeDependencies(openDatabase(), record.project_id)
+    if (record && !['cancelled', 'stale'].includes(record.status)) {
+      invalidateCreativeDependencies(openDatabase(), record.project_id, { artifactKind: 'finalization', artifactId: record.id })
+    }
     return record ? chapterFinalizer.repository.get(record.id) : null
   })
   ipcMain.handle('chapter:amendment-preview', (_event, payload = {}) => createChapterAmendmentRepository(openDatabase()).preview(payload))
@@ -3068,7 +2192,7 @@ function registerIpc() {
   ipcMain.handle('chapter:finalize-confirm', async (_event, payload = {}) => {
     let record = chapterFinalizer.repository.get(payload.id)
     if (!record) throw new Error('定稿记录不存在')
-    invalidateCreativeDependencies(openDatabase(), record.project_id)
+    invalidateCreativeDependencies(openDatabase(), record.project_id, { artifactKind: 'finalization', artifactId: record.id })
     record = chapterFinalizer.repository.get(payload.id)
     if (payload.action === 'cancel') {
       chapterFinalizer.repository.patch(record.id, { status: 'cancelled' })
@@ -3115,6 +2239,7 @@ function registerIpc() {
   })
   ipcMain.handle('generation:start', (event, payload) => runGenerationTask(event, payload))
   ipcMain.handle('generation:list', (_event, payload) => listGenerationRecords(payload))
+  ipcMain.handle('generation:usage-summary', (_event, payload) => getProjectUsageSummary(payload?.projectId || payload))
   ipcMain.handle('generation:retry', (event, payload = {}) => {
     const source = getGenerationRecord(payload.recordId)
     if (!source) throw new Error('生成记录不存在')
@@ -3123,7 +2248,7 @@ function registerIpc() {
     if (!source.request?.task || !source.request?.projectId) throw new Error('旧生成记录缺少可重试任务快照')
     const override = payload.modelProfileId
     if (override && !taskAgentProfile(override)) throw new Error('重试执行器无效')
-    const originalAgent = isTaskAgent(source.model?.provider) ? 'agent:' + source.model.provider : ''
+    const originalAgent = isTaskAgent(source.model?.provider) ? taskAgentProfileId(source.model.provider) : ''
     return runGenerationTask(event, { ...source.request, modelProfileId: override || originalAgent || source.request.modelProfileId, taskId: payload.taskId }, { retryOfId: source.id })
   })
   ipcMain.handle('generation:cancel', (_event, taskId) => modelGateway.cancel(String(taskId || '')))
@@ -3137,33 +2262,9 @@ function registerIpc() {
   ipcMain.handle('benchmark:start', (event, payload) => runBenchmark(event, payload))
   ipcMain.handle('benchmark:list', (_event, payload) => listBenchmarkRuns(payload))
   ipcMain.handle('benchmark:get', (_event, runId) => getBenchmarkRun(runId))
-  ipcMain.handle('benchmark:pause', (_event, runId) => {
-    const control = activeBenchmarkControls.get(runId)
-    const run = getBenchmarkRun(runId)
-    if (!control || !run || run.status !== 'running') return run
-    control.paused = true
-    const updated = updateBenchmarkRun(runId, { status: 'running', summary: { ...run.summary, paused: true } })
-    publishBenchmarkEvent(_event, { runId, type: 'pause-requested', run: updated })
-    return updated
-  })
-  ipcMain.handle('benchmark:resume', (_event, runId) => {
-    const control = activeBenchmarkControls.get(runId)
-    const run = getBenchmarkRun(runId)
-    if (!control || !run || run.status !== 'running') return run
-    control.paused = false
-    const updated = updateBenchmarkRun(runId, { status: 'running', summary: { ...run.summary, paused: false } })
-    publishBenchmarkEvent(_event, { runId, type: 'resumed', run: updated })
-    return updated
-  })
-  ipcMain.handle('benchmark:cancel', async (_event, runId) => {
-    const control = activeBenchmarkControls.get(runId)
-    if (control) control.cancelled = true
-    const taskId = activeBenchmarkTasks.get(runId)
-    if (taskId) await modelGateway.cancel(taskId)
-    const run = getBenchmarkRun(runId)
-    if (run && ['pending', 'running'].includes(run.status)) return updateBenchmarkRun(runId, { status: 'cancelled', summary: run.summary, error: '用户取消基准运行' })
-    return run
-  })
+  ipcMain.handle('benchmark:pause', (event, runId) => pauseBenchmark(event, runId))
+  ipcMain.handle('benchmark:resume', (event, runId) => resumeBenchmark(event, runId))
+  ipcMain.handle('benchmark:cancel', (_event, runId) => cancelBenchmark(runId))
   ipcMain.handle('runtime:info', runtimeInfo)
   ipcMain.handle('reader:status', () => readerPublication().status())
   ipcMain.handle('reader:save', (_event, payload) => readerPublication().save(payload))

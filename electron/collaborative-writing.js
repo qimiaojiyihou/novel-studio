@@ -23,7 +23,7 @@ export function collaborativeWorkflow() {
 
 export function collaborativeAgentProvider(id) {
   if (id === 'grok-build') return 'grok'
-  return id === 'codex' || id === 'antigravity' ? id : ''
+  return ['codex', 'antigravity', 'claude', 'qoder'].includes(id) ? id : ''
 }
 
 export function collaborativeStage(run, step) {

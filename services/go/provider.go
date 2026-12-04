@@ -46,15 +46,16 @@ func (client *providerClient) generate(
 	ctx context.Context,
 	request taskRequest,
 	onDelta func(string),
-) (string, error) {
+) (string, *taskUsage, error) {
 	if request.MockContent != "" {
-		return streamMockContent(ctx, request.MockContent, request.MockDelayMS, onDelta)
+		content, err := streamMockContent(ctx, request.MockContent, request.MockDelayMS, onDelta)
+		return content, nil, err
 	}
 	if strings.TrimSpace(request.Endpoint) == "" {
-		return "", errors.New("模型接口地址为空")
+		return "", nil, errors.New("模型接口地址为空")
 	}
 	if strings.TrimSpace(request.Model) == "" {
-		return "", errors.New("模型名称为空")
+		return "", nil, errors.New("模型名称为空")
 	}
 
 	stream := true
@@ -77,7 +78,7 @@ func (client *providerClient) generate(
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return "", fmt.Errorf("编码模型请求: %w", err)
+		return "", nil, fmt.Errorf("编码模型请求: %w", err)
 	}
 
 	endpoint := strings.TrimRight(strings.TrimSpace(request.Endpoint), "/")
@@ -88,7 +89,7 @@ func (client *providerClient) generate(
 	}
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", fmt.Errorf("创建模型请求: %w", err)
+		return "", nil, fmt.Errorf("创建模型请求: %w", err)
 	}
 	for name, value := range request.RequestHeaders {
 		if strings.EqualFold(name, "Host") || strings.EqualFold(name, "Content-Length") {
@@ -103,45 +104,80 @@ func (client *providerClient) generate(
 
 	response, err := client.httpClient.Do(httpRequest)
 	if err != nil {
-		return "", fmt.Errorf("调用模型接口: %w", err)
+		return "", nil, fmt.Errorf("调用模型接口: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		failureBody, _ := io.ReadAll(io.LimitReader(response.Body, 32*1024))
-		return "", fmt.Errorf("模型接口返回 %s: %s", response.Status, strings.TrimSpace(string(failureBody)))
+		return "", nil, fmt.Errorf("模型接口返回 %s: %s", response.Status, strings.TrimSpace(string(failureBody)))
 	}
 	if !strings.Contains(response.Header.Get("Content-Type"), "text/event-stream") {
 		var payload struct {
 			Choices []struct {
 				Message chatMessage `json:"message"`
 			} `json:"choices"`
+			Usage *rawAPIUsage `json:"usage"`
 		}
 		if err := json.NewDecoder(io.LimitReader(response.Body, 16*1024*1024)).Decode(&payload); err != nil {
-			return "", fmt.Errorf("解析模型响应: %w", err)
+			return "", nil, fmt.Errorf("解析模型响应: %w", err)
 		}
 		if len(payload.Choices) == 0 || payload.Choices[0].Message.Content == "" {
-			return "", errors.New("模型接口没有返回可用内容")
+			return "", nil, errors.New("模型接口没有返回可用内容")
 		}
 		content := payload.Choices[0].Message.Content
 		onDelta(content)
-		return content, nil
+		return content, payload.Usage.toTaskUsage(), nil
 	}
 
-	content, err := readOpenAIStream(ctx, response.Body, onDelta)
+	content, usage, err := readOpenAIStream(ctx, response.Body, onDelta)
 	if err == nil && content == "" {
-		return "", errors.New("模型接口没有返回可用内容")
+		return "", usage, errors.New("模型接口没有返回可用内容")
 	}
-	return content, err
+	return content, usage, err
 }
 
-func readOpenAIStream(ctx context.Context, reader io.Reader, onDelta func(string)) (string, error) {
+type rawAPIUsage struct {
+	PromptTokens        int `json:"prompt_tokens"`
+	CompletionTokens    int `json:"completion_tokens"`
+	TotalTokens         int `json:"total_tokens"`
+	PromptCacheHit      int `json:"prompt_cache_hit_tokens"`
+	PromptTokensDetails *struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+}
+
+func (u *rawAPIUsage) toTaskUsage() *taskUsage {
+	if u == nil {
+		return nil
+	}
+	cached := u.PromptCacheHit
+	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens > cached {
+		cached = u.PromptTokensDetails.CachedTokens
+	}
+	total := u.TotalTokens
+	if total == 0 {
+		total = u.PromptTokens + u.CompletionTokens
+	}
+	if total == 0 && u.PromptTokens == 0 && u.CompletionTokens == 0 {
+		return nil
+	}
+	return &taskUsage{
+		PromptTokens:     u.PromptTokens,
+		CompletionTokens: u.CompletionTokens,
+		CachedTokens:     cached,
+		TotalTokens:      total,
+	}
+}
+
+func readOpenAIStream(ctx context.Context, reader io.Reader, onDelta func(string)) (string, *taskUsage, error) {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
 	var content strings.Builder
+	var usage *taskUsage
 	for scanner.Scan() {
 		select {
 		case <-ctx.Done():
-			return content.String(), ctx.Err()
+			return content.String(), usage, ctx.Err()
 		default:
 		}
 		line := strings.TrimSpace(scanner.Text())
@@ -150,7 +186,7 @@ func readOpenAIStream(ctx context.Context, reader io.Reader, onDelta func(string
 		}
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
-			return content.String(), nil
+			return content.String(), usage, nil
 		}
 		var chunk struct {
 			Choices []struct {
@@ -158,9 +194,13 @@ func readOpenAIStream(ctx context.Context, reader io.Reader, onDelta func(string
 					Content string `json:"content"`
 				} `json:"delta"`
 			} `json:"choices"`
+			Usage *rawAPIUsage `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-			return content.String(), fmt.Errorf("解析模型流: %w", err)
+			return content.String(), usage, fmt.Errorf("解析模型流: %w", err)
+		}
+		if parsed := chunk.Usage.toTaskUsage(); parsed != nil {
+			usage = parsed
 		}
 		for _, choice := range chunk.Choices {
 			if choice.Delta.Content == "" {
@@ -171,9 +211,9 @@ func readOpenAIStream(ctx context.Context, reader io.Reader, onDelta func(string
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return content.String(), fmt.Errorf("读取模型流: %w", err)
+		return content.String(), usage, fmt.Errorf("读取模型流: %w", err)
 	}
-	return content.String(), nil
+	return content.String(), usage, nil
 }
 
 func streamMockContent(

@@ -16,6 +16,29 @@
         </div>
       </header>
 
+      <section v-if="usageSummary?.totals?.totalRuns" class="usage-summary-bar" aria-label="模型用量与耗时统计">
+        <div class="usage-metric">
+          <span>累计调用</span>
+          <strong>{{ usageSummary.totals.totalRuns }} 次</strong>
+          <small>成功 {{ usageSummary.totals.completedRuns }} · 重试 {{ usageSummary.totals.totalRetries }}</small>
+        </div>
+        <div class="usage-metric">
+          <span>累计 Token</span>
+          <strong>{{ formatNumber(usageSummary.totals.totalTokens) }}</strong>
+          <small>输入 {{ formatNumber(usageSummary.totals.promptTokens) }} · 输出 {{ formatNumber(usageSummary.totals.completionTokens) }}</small>
+        </div>
+        <div class="usage-metric">
+          <span>缓存命中</span>
+          <strong>{{ Math.round((usageSummary.totals.cacheHitRate || 0) * 100) }}%</strong>
+          <small>命中 {{ formatNumber(usageSummary.totals.cachedTokens) }} Token</small>
+        </div>
+        <div class="usage-metric">
+          <span>平均耗时</span>
+          <strong>{{ formatDuration(usageSummary.totals.averageDurationMs) }}</strong>
+          <small>总计 {{ formatDuration(usageSummary.totals.totalDurationMs) }}</small>
+        </div>
+      </section>
+
       <nav class="history-filters" aria-label="记录筛选">
         <button v-for="filter in filters" :key="filter.id" :class="{ active: activeFilter === filter.id }" @click="activeFilter = filter.id">
           {{ filter.label }} <span>{{ countFor(filter.id) }}</span>
@@ -42,6 +65,8 @@
               <span>{{ record.model?.name || 'MockProvider' }}</span>
               <span>{{ record.model?.model || record.model?.provider || '内置回退' }}</span>
               <span>{{ Math.max(1, record.attemptCount || 1) }} 次尝试</span>
+              <span v-if="record.usage?.totalTokens">{{ formatNumber(record.usage.totalTokens) }} tokens<template v-if="record.usage.cachedTokens">（缓存 {{ formatNumber(record.usage.cachedTokens) }}）</template></span>
+              <span v-if="record.durationMs">{{ formatDuration(record.durationMs) }}</span>
               <span v-if="record.promptSnapshot?.promptHash">提示词 {{ shortHash(record.promptSnapshot.promptHash) }}</span>
             </div>
             <p v-if="record.error" class="proof-error">{{ record.error }}</p>
@@ -91,6 +116,7 @@ const retryProfile = ref('')
 const props = defineProps({
   visible: { type: Boolean, default: false },
   records: { type: Array, default: () => [] },
+  usageSummary: { type: Object, default: null },
   loading: { type: Boolean, default: false },
   retryingId: { type: String, default: '' },
 })
@@ -137,6 +163,20 @@ function formatTime(value) {
 
 function shortHash(value) {
   return String(value).slice(0, 10)
+}
+
+function formatNumber(value) {
+  return Number(value || 0).toLocaleString('zh-CN')
+}
+
+function formatDuration(ms) {
+  const value = Number(ms || 0)
+  if (!value) return '0s'
+  if (value < 1000) return `${value}ms`
+  if (value < 60000) return `${(value / 1000).toFixed(1)}s`
+  const minutes = Math.floor(value / 60000)
+  const seconds = Math.round((value % 60000) / 1000)
+  return `${minutes}m ${seconds}s`
 }
 
 function excerpt(value) {

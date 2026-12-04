@@ -4,6 +4,7 @@ import { emptyScenePlan, normalizeScenePlan, renderScenePlan } from './creative-
 import { bindDefaultCreativePack } from './creative-pack.js'
 import { WORK_FORMATS, isShortStory, shortStoryWordCount } from './work-format.js'
 import { countChinese } from './text-statistics.js'
+import { syncChapterParagraphIndex } from './paragraph-index.js'
 
 function parseJson(value, fallback) {
   try {
@@ -302,6 +303,9 @@ export function createWorkspaceRepository(database, {
     database.exec('BEGIN IMMEDIATE')
     try {
       database.prepare(`UPDATE chapters SET ${updates.join(', ')}, updated_at = ? WHERE id = ?`).run(...values)
+      if (typeof patch.manuscript === 'string') {
+        syncChapterParagraphIndex(database, chapterById.get(chapterId), { now })
+      }
       if (patch.card && typeof patch.card === 'object') {
         database.prepare('UPDATE story_arc_beats SET volume_id = ?, updated_at = ? WHERE chapter_id = ?')
           .run(nextVolumeId || null, updatedAt, chapterId)
@@ -353,6 +357,7 @@ export function createWorkspaceRepository(database, {
       `).run(preservedRevisionId, chapterId, chapter.manuscript, restoredAt)
       database.prepare('UPDATE chapters SET manuscript = ?, status = ?, updated_at = ? WHERE id = ?')
         .run(revision.content, 'draft', restoredAt, chapterId)
+      syncChapterParagraphIndex(database, chapterById.get(chapterId), { now })
       database.prepare('UPDATE projects SET updated_at = ? WHERE id = ?').run(restoredAt, chapter.project_id)
       database.exec('COMMIT')
     } catch (error) {

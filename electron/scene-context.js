@@ -37,14 +37,15 @@ export function sceneHistory(text, scenes = []) {
   return [...endings, '〔本章较早正文已节选〕', recent].join('\n\n')
 }
 
-export function fitSceneContext({ title, plan, instructions, directions, system, style, previous, history, reference, clues = [], maxChars, displayTitle, outputSchema, repair }) {
+export function fitSceneContext({ title, plan, instructions, directions, system, style, facts = '', previous, history, reference, clues = [], maxChars, displayTitle, outputSchema, repair }) {
   const budgetChars = Math.min(MAX_CHARS, maxChars > 0 ? maxChars : MAX_CHARS)
-  const slots = { style, previous, history, reference }
+  const slots = { style, facts, previous, history, reference }
   let sentClues = clues
   const inputs = { ...slots }
   const messages = () => [{ role: 'system', content: system }, { role: 'user', content: [
     title,
     slots.style && '【本书文风】\n' + slots.style,
+    slots.facts && '【本场人物与硬规则约束】\n' + slots.facts,
     plan,
     (slots.previous || slots.history) && '【本书前文】\n' + [slots.previous, slots.history].filter(Boolean).join('\n\n'),
     sentClues.length && '【本场相关旧线索】卡片是作者备忘。只按本场可见证据推进，保留人物知情边界；原文短引仅核对前情。\n' + sentClues.map(c => c.text).join('\n'),
@@ -53,23 +54,27 @@ export function fitSceneContext({ title, plan, instructions, directions, system,
   const wire = () => codexPromptText({ messages: messages(), displayTitle, outputSchema })
   const fits = text => text.length <= budgetChars && Buffer.byteLength(text) <= MAX_BYTES
   if (!fits(wire())) {
-    // Reserve a voice cue and immediate continuity while fitting the larger
-    // optional blocks. The matched quotation is always sent intact or omitted.
+    // Reserve a voice cue, core scene facts, and immediate continuity while fitting larger optional blocks.
+    // The matched quotation is always sent intact or omitted.
     const compact = (key, size) => {
       const value = inputs[key]
-      if (size >= value.length) return value
+      if (!value || size >= value.length) return value
+      if (size <= 0) return ''
       if (key === 'style') return head(value, Math.floor(size / 2)) + '〔节选〕' + tail(value, Math.floor(size / 2))
+      if (key === 'facts') return head(value, size) + '〔节选〕'
       return '〔节选〕' + tail(value, size)
     }
-    for (const [key, size] of [['style', 500], ['previous', 300], ['history', 800]]) slots[key] = compact(key, size)
+    for (const [key, size] of [['style', 500], ['facts', 1200], ['previous', 300], ['history', 800]]) slots[key] = compact(key, size)
     while (sentClues.length > 1 && !fits(wire())) sentClues = sentClues.slice(0, -1)
     if (!fits(wire())) slots.reference = ''
     if (!fits(wire())) sentClues = []
+    if (!fits(wire()) && slots.facts) slots.facts = compact('facts', 400)
     if (!fits(wire())) {
       throw Object.assign(new Error('本场计划、作者要求或待调整正文过长，连同必要的衔接内容已超过单场预算。请精简本场要求或拆分场景。'),
         { name: repair ? 'SceneRepairContextTooLarge' : 'SceneContextTooLarge' })
     }
-    for (const key of ['history', 'style', 'previous']) {
+    for (const key of ['history', 'facts', 'style', 'previous']) {
+      if (!inputs[key]) continue
       const reserved = slots[key]
       slots[key] = inputs[key]
       if (fits(wire())) continue

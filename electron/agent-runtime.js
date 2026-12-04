@@ -137,6 +137,17 @@ function normalizeChapterCardAuthorEdit(payload, originalPayload = {}) {
   if (volumeId) normalized.volumeId = volumeId
   const targetLength = Number(payload.targetLength ?? originalPayload?.targetLength)
   if (Number.isFinite(targetLength) && targetLength > 0) normalized.targetLength = Math.max(1, Math.min(12000, Math.round(targetLength)))
+  const boundaryCondition = boundedAuthorText(payload.boundaryCondition ?? originalPayload?.boundaryCondition, 2000)
+  if (boundaryCondition) normalized.boundaryCondition = boundaryCondition
+  for (const listField of ['forbiddenActions', 'itemUsageBudget']) {
+    const source = payload[listField] ?? originalPayload?.[listField]
+    if (Array.isArray(source)) {
+      const cleaned = source.map((item) => boundedAuthorText(item, 500)).filter(Boolean).slice(0, 20)
+      if (cleaned.length) normalized[listField] = cleaned
+    } else if (typeof source === 'string' && source.trim()) {
+      normalized[listField] = [boundedAuthorText(source, 500)]
+    }
+  }
   return validateCandidate('chapter_card', normalized)
 }
 
@@ -356,13 +367,17 @@ export class AgentRuntime {
           generationRecordId: result.generationRecordId || '',
           contextDiagnostics: result.contextDiagnostics || null,
           modelSnapshot: result.modelSnapshot || null,
+          ...(result.sceneRecords?.length ? { sceneRecords: result.sceneRecords, resumedScenes: result.resumedScenes || 0 } : {}),
           localCheck: step.task === 'chapter' ? checkManuscript(payload.manuscript, { targetLength: run.modelRoutes?.targetLength }) : null,
         },
       })
       await this.onCandidateCreated({ run, step, candidate, result })
       this.repository.updateStep(step.id, {
         status: 'completed',
-        output: { candidateId: candidate.id },
+        output: {
+          candidateId: candidate.id,
+          ...(result.sceneDrafts?.length ? { sceneCount: result.sceneDrafts.length, sceneDrafts: result.sceneDrafts } : {}),
+        },
         generationRecordId: result.generationRecordId || '',
         outputStarted: Boolean(result.outputStarted || result.content || result.manuscript || result.text),
         executionBackend: result.backend || result.execution || 'app_model',
@@ -382,7 +397,10 @@ export class AgentRuntime {
       }
       this.repository.updateStep(step.id, {
         status: 'failed', error: error.message, outputStarted: Boolean(error.codexPartialResult?.outputStarted),
-        output: error.codexPartialResult ? { partialEvidence: true, content: String(error.codexPartialResult.content || '').slice(0, 64 * 1024) } : {},
+        output: {
+          ...(this.repository.getRun?.(run.id)?.steps?.find(item => item.id === step.id)?.output || {}),
+          ...(error.codexPartialResult ? { partialEvidence: true, content: String(error.codexPartialResult.content || '').slice(0, 64 * 1024) } : {}),
+        },
         completedAt: new Date().toISOString(),
       })
       throw error
@@ -493,10 +511,27 @@ export class AgentRuntime {
     if (!mirror) mirror = await this.refreshMirror(run)
     const prepared = await this.prepareCodexPrompt({ run, step, mirror, extra })
     if (!prepared.sceneCount) return this._sendCodex({ run, step, mirror, prepared, signal, extra })
-    const parts = [], sceneRecords = []
-    let result, lengthRepairNote
+    // 恢复已持久化的分场断点，支持失败续跑与从指定场次重生成
+    const regenerateFrom = Number.isInteger(step.input?.regenerateFromScene) && step.input.regenerateFromScene >= 0
+      ? step.input.regenerateFromScene
+      : prepared.sceneCount
+    const cachedDrafts = Array.isArray(step.output?.sceneDrafts)
+      ? step.output.sceneDrafts
+        .filter(item => Number.isInteger(item?.index) && item.index >= 0 && item.index < Math.min(prepared.sceneCount, regenerateFrom) && typeof item.text === 'string' && item.text.trim())
+        .sort((a, b) => a.index - b.index)
+      : []
+    const resumedDrafts = []
+    for (let i = 0; i < cachedDrafts.length; i++) {
+      if (cachedDrafts[i].index === i) resumedDrafts.push(cachedDrafts[i])
+      else break
+    }
+    const parts = resumedDrafts.map(item => item.text)
+    const sceneRecords = resumedDrafts.map(item => item.generationRecordId).filter(Boolean)
+    const sceneDrafts = [...resumedDrafts]
+    let result = resumedDrafts.length ? { backend: step.executionBackend || run.actualBackend || 'codex_acp', modelSnapshot: null } : null
+    let lengthRepairNote
     try {
-      for (let index = 0; index < prepared.sceneCount; index++) {
+      for (let index = resumedDrafts.length; index < prepared.sceneCount; index++) {
         let retryOfId = null
         for (let attempt = 1; attempt <= 3; attempt++) {
           if (signal.aborted) throw new CodexCancelledError()
@@ -518,8 +553,18 @@ export class AgentRuntime {
                 }
               }
             }
-            parts.push(result.structuredOutput.manuscript.trim())
+            const sceneText = result.structuredOutput.manuscript.trim()
+            parts.push(sceneText)
             sceneRecords.push(result.generationRecordId)
+            sceneDrafts.push({ index, text: sceneText, generationRecordId: result.generationRecordId || '' })
+            this.repository?.updateStep?.(step.id, {
+              executionBackend: result.backend || step.executionBackend || '',
+              output: { ...(step.output || {}), sceneCount: prepared.sceneCount, sceneDrafts },
+            })
+            this._emit(run.id, 'scene_completed', {
+              stepId: step.id, sceneIndex: index, sceneCount: prepared.sceneCount,
+              writtenChars: manuscriptCharacterCount(parts.join('\n\n')),
+            })
             break
           } catch (error) {
             if (error.name !== 'InvalidSceneOutput' || attempt === 3) throw error
@@ -529,11 +574,16 @@ export class AgentRuntime {
       }
       const manuscript = parts.join('\n\n')
       const assembled = { backend: result.backend, modelSnapshot: result.modelSnapshot, outputStarted: true,
-        structuredOutput: { manuscript }, content: manuscript, sceneRecords, lengthRepairNote, generationRecordId: prepared.generationRecordId }
+        structuredOutput: { manuscript }, content: manuscript, sceneRecords, sceneDrafts, resumedScenes: resumedDrafts.length, lengthRepairNote, generationRecordId: prepared.generationRecordId }
       await this.completeCodexGeneration({ prepared, result: assembled, status: 'completed', attempt: 1 })
       return assembled
     } catch (error) {
-      await this.completeCodexGeneration({ prepared, result: { sceneRecords }, error,
+      if (sceneDrafts.length) {
+        this.repository?.updateStep?.(step.id, {
+          output: { ...(step.output || {}), sceneCount: prepared.sceneCount, sceneDrafts },
+        })
+      }
+      await this.completeCodexGeneration({ prepared, result: { sceneRecords, sceneDrafts }, error,
         status: signal.aborted || error.name === 'CodexCancelledError' ? 'cancelled' : 'failed', attempt: 1 })
       throw error
     }
@@ -832,11 +882,11 @@ export class AgentRuntime {
   }
 
   _emit(agentRunId, type, payload = {}) {
-    const projectId = this.repository.projectIdForRun?.(agentRunId)
-      || this.repository.getRunSummary?.(agentRunId)?.projectId
-      || this.repository.getRun?.(agentRunId, { includeEvents: false })?.projectId || ''
+    const projectId = this.repository?.projectIdForRun?.(agentRunId)
+      || this.repository?.getRunSummary?.(agentRunId)?.projectId
+      || this.repository?.getRun?.(agentRunId, { includeEvents: false })?.projectId || ''
     const event = { agentRunId, projectId, type, payload, createdAt: new Date().toISOString() }
-    if (type !== 'codex_event') this.repository.appendEvent?.({ agentRunId, agentStepId:payload.stepId || '', type, summary:type,
+    if (type !== 'codex_event') this.repository?.appendEvent?.({ agentRunId, agentStepId:payload.stepId || '', type, summary:type,
       payload:{ stepId:payload.stepId || '', candidateId:payload.candidate?.id || '', error:payload.error || '' } })
     this.onEvent(event)
     return event

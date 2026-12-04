@@ -18,9 +18,102 @@ test('each draft request includes only its scene, applicable prose and preceding
   assert.match(second.messages[1].content, /旁白跟着人物走/)
   assert.doesNotMatch(second.messages[1].content, /固定原文|只有第一场能看到的原文|算价钱/)
   const step = { candidateType: 'manuscript', input: {} }
-  for (const provider of ['codex', 'antigravity']) assert.deepEqual(chapterWritingScenes(input, provider, step), scenes)
+  for (const provider of ['codex', 'antigravity', 'claude', 'grok', 'qoder']) assert.deepEqual(chapterWritingScenes(input, provider, step), scenes)
   assert.deepEqual(chapterWritingScenes({ ...input, intent: 'continue' }, 'codex', step), [])
-  assert.deepEqual(chapterWritingScenes(input, 'claude', step), [])
+  assert.deepEqual(chapterWritingScenes({ ...input, intent: 'rewrite' }, 'codex', step), [])
+  assert.deepEqual(chapterWritingScenes({ ...input, intent: 'rewrite' }, 'codex', { ...step, input: { sceneByScene: true } }), scenes)
+  assert.deepEqual(chapterWritingScenes(input, 'app_model', step), [])
+})
+
+test('scene writing injects compact present-character, world-rule, prior-state facts and style samples without leaking unrelated entities', () => {
+  const scenes = [
+    { title: '夜入旧楼', pov: '林砚', presentCharacters: ['林砚', '值班保安'], location: '医院旧楼', goal: '查清病历归档时间' },
+    { title: '天台对话', pov: '周明', presentCharacters: ['周明'], location: '天台', goal: '烧毁旧账本' },
+  ]
+  const input = {
+    project: { title: '旧楼档案', style: '冷峻克制。' },
+    chapter: { chapter_no: 3, title: '第三章', scenePlan: { scenes } },
+    planningCenter: {
+      documents: { world: { content: { hardRules: '午夜门禁仅对原始门卡生效', costs: '强行撬锁触发全楼断电' } } },
+      characters: [
+        { title: '林砚', data: { role: '主角', voice: '说话克制简短', secret: '隐瞒记者身份' } },
+        { title: '无关路人甲', data: { role: '配角', secret: '绝不该出现在第一场' } },
+      ],
+      worldElements: [
+        { title: '医院旧楼', data: { hardRules: '三楼档案室无监控死角' } },
+      ],
+    },
+    knowledgeCenter: {
+      facts: [
+        { title: '林砚左臂擦伤', status: 'open', effectiveFromChapter: 1, effectiveToChapter: 5, content: { statement: '林砚左臂仍有未愈合绷带' }, knowledgeScope: { author: true } },
+        { title: '未来伏笔事实', status: 'open', effectiveFromChapter: 10, content: { statement: '第十章才生效的秘密' }, knowledgeScope: { author: true } },
+      ],
+      stateSnapshots: [
+        { chapterNo: 2, payload: { characterStates: [{ character: '林砚', location: '医院大堂', possessions: ['旧门卡'], knows: ['档案室在三楼'] }] } },
+      ],
+    },
+  }
+  const first = compileChapterScene({
+    input, scenes, index: 0, preceding: '', previousEnding: '第二章章尾', targetLength: 2400,
+    authorStyleSamples: [{ reason: '动作留白', text: '他把门卡塞回袖口，没回头。' }],
+    manualHandoffNote: '第 1 章人工直接定稿，以正文为准。',
+  })
+  const prompt = first.messages[1].content
+  assert.match(prompt, /本场人物与硬规则约束/)
+  assert.match(prompt, /午夜门禁仅对原始门卡生效/)
+  assert.match(prompt, /说话克制简短/)
+  assert.match(prompt, /三楼档案室无监控死角/)
+  assert.match(prompt, /旧门卡/)
+  assert.match(prompt, /林砚左臂仍有未愈合绷带/)
+  assert.match(prompt, /他把门卡塞回袖口/)
+  assert.match(prompt, /第 1 章人工直接定稿/)
+  assert.doesNotMatch(prompt, /无关路人甲|绝不该出现在第一场|第十章才生效的秘密|烧毁旧账本/)
+})
+
+test('scene writing checkpoints completed scenes and resumes from the failed scene on retry', async () => {
+  const { AgentRuntime } = await import('../electron/agent-runtime.js')
+  const stepState = { id: 'step-resume', task: 'chapter', input: {}, output: {} }
+  const generated = []
+  let failSecond = true
+  const runtime = new AgentRuntime({
+    repository: {
+      updateStep(_id, patch) {
+        if (patch.output) stepState.output = patch.output
+        if (patch.executionBackend) stepState.executionBackend = patch.executionBackend
+      },
+      appendEvent() {},
+    },
+    prepareCodexPrompt: () => ({
+      sceneCount: 3, generationRecordId: 'merged-resume', agentProvider: 'claude',
+      prepareScene(index, preceding) {
+        generated.push({ index, preceding })
+        return { generationRecordId: `scene-${index}-${generated.length}`, isolatedScene: true, messages: [{ role: 'user', content: String(index) }] }
+      },
+    }),
+    codexGateway: {
+      prompt: async () => {
+        const current = generated.at(-1).index
+        if (current === 1 && failSecond) {
+          failSecond = false
+          throw new Error('transient scene-1 outage')
+        }
+        return { structuredOutput: { manuscript: `第${current + 1}场正文` }, backend: 'claude_sdk' }
+      },
+    },
+    completeCodexGeneration: async () => {},
+  })
+  const run = { id: 'run-resume', projectId: 'book', executionMode: 'codex', modelRoutes: { agentProvider: 'claude' } }
+  await assert.rejects(
+    runtime._executeTask({ run, step: stepState, mirror: { root: '/unused' }, signal: new AbortController().signal }),
+    /transient scene-1 outage/,
+  )
+  assert.equal(stepState.output.sceneDrafts.length, 1)
+  assert.equal(stepState.output.sceneDrafts[0].text, '第1场正文')
+
+  const resumed = await runtime._executeTask({ run, step: stepState, mirror: { root: '/unused' }, signal: new AbortController().signal })
+  assert.equal(resumed.structuredOutput.manuscript, '第1场正文\n\n第2场正文\n\n第3场正文')
+  assert.equal(resumed.resumedScenes, 1)
+  assert.deepEqual(generated.map(g => g.index), [0, 1, 1, 2])
 })
 
 test('a malformed second scene retries only that scene and the merged chapter contains each successful response once', async () => {

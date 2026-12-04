@@ -7,23 +7,63 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { defaultKeymap, indentWithTab, history, historyKeymap } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
 import { getSearchQuery, openSearchPanel, search, searchKeymap, searchPanelOpen } from '@codemirror/search'
-import { Compartment, EditorSelection, EditorState } from '@codemirror/state'
-import { keymap, EditorView } from '@codemirror/view'
+import { Compartment, EditorSelection, EditorState, StateEffect, StateField } from '@codemirror/state'
+import { Decoration, keymap, EditorView } from '@codemirror/view'
 import { collectSearchMatches, editorSearchStatus, searchTargetForSelection } from '../utils/editor-search.js'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
   documentId: { type: String, default: '' },
   editable: { type: Boolean, default: true },
+  annotations: { type: Array, default: () => [] },
 })
 
-const emit = defineEmits(['update:modelValue', 'selection-change'])
+const emit = defineEmits(['update:modelValue', 'selection-change', 'annotation-click'])
 const editorRoot = ref(null)
 let view
 let updatingFromParent = false
 let currentDocumentId = ''
 let lastSearchSignature = ''
 const editableCompartment = new Compartment()
+
+const setAnnotationsEffect = StateEffect.define()
+
+function buildDecorationSet(annotations, docLength) {
+  const ranges = []
+  for (const item of Array.isArray(annotations) ? annotations : []) {
+    const from = Math.max(0, Math.min(Number(item?.from) || 0, docLength))
+    const to = Math.max(from, Math.min(Number(item?.to) || 0, docLength))
+    if (to <= from) continue
+    const className = item.kind === 'protected'
+      ? 'cm-annotation-protected'
+      : item.kind === 'zhuque-ai'
+        ? 'cm-annotation-zhuque-ai'
+        : item.kind === 'zhuque-suspected'
+          ? 'cm-annotation-zhuque-suspected'
+          : 'cm-annotation-rhythm'
+    ranges.push(Decoration.mark({
+      class: `cm-editorial-annotation ${className}`,
+      attributes: {
+        title: [item.label, item.detail].filter(Boolean).join(' · '),
+        'data-annotation-id': String(item.id || ''),
+      },
+    }).range(from, to))
+  }
+  return Decoration.set(ranges, true)
+}
+
+const annotationField = StateField.define({
+  create(state) {
+    return buildDecorationSet(props.annotations, state.doc.length)
+  },
+  update(decorations, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setAnnotationsEffect)) return buildDecorationSet(effect.value, tr.state.doc.length)
+    }
+    return tr.docChanged ? decorations.map(tr.changes) : decorations
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
 
 const writingTheme = EditorView.theme({
   '&': { backgroundColor: 'transparent', color: 'var(--ink)', height: '100%' },
@@ -38,6 +78,11 @@ const writingTheme = EditorView.theme({
   '.cm-searchMatch-selected': { backgroundColor: 'rgba(245, 164, 48, .64) !important', outline: '2px solid rgba(150, 91, 5, .6)' },
   '.novel-search-status': { display: 'inline-flex', minWidth: '58px', justifyContent: 'center', margin: '0 4px', color: 'var(--ink-soft)', fontSize: '12px', fontWeight: '700' },
   '.novel-search-status.is-empty, .novel-search-status.is-invalid': { color: 'var(--danger, #a54a42)' },
+  '.cm-editorial-annotation': { borderRadius: '2px', cursor: 'pointer', transition: 'background-color .15s ease' },
+  '.cm-annotation-protected': { backgroundColor: 'rgba(54, 128, 108, .12)', boxShadow: 'inset 2px 0 0 rgba(42, 118, 98, .65)' },
+  '.cm-annotation-zhuque-ai': { backgroundColor: 'rgba(196, 76, 56, .18)', borderBottom: '1px solid rgba(196, 76, 56, .55)' },
+  '.cm-annotation-zhuque-suspected': { backgroundColor: 'rgba(216, 146, 42, .16)', borderBottom: '1px dashed rgba(188, 120, 26, .55)' },
+  '.cm-annotation-rhythm': { textDecoration: 'underline wavy rgba(178, 104, 34, .75)', textUnderlineOffset: '3px' },
   '.cm-gutters': { display: 'none' },
 }, { dark: false })
 
@@ -112,6 +157,26 @@ function createState(value) {
         ...searchKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab,
       ]),
       writingTheme,
+      annotationField,
+      EditorView.domEventHandlers({
+        click(event, editorView) {
+          const target = event.target?.closest?.('[data-annotation-id]')
+          const id = target?.getAttribute?.('data-annotation-id')
+          if (!id) return false
+          const item = (props.annotations || []).find((entry) => String(entry.id) === id)
+          if (!item) return false
+          const from = Math.max(0, Math.min(item.from, editorView.state.doc.length))
+          const to = Math.max(from, Math.min(item.to, editorView.state.doc.length))
+          if (to > from) {
+            editorView.dispatch({
+              selection: EditorSelection.single(from, to),
+              effects: EditorView.scrollIntoView(from, { y: 'center' }),
+            })
+            emit('annotation-click', item)
+          }
+          return false
+        },
+      }),
       editableCompartment.of(EditorView.editable.of(props.editable)),
       EditorView.updateListener.of((update) => {
         updateSearchFeedback(update)
@@ -166,11 +231,23 @@ watch(() => props.editable, (value) => {
   view.dispatch({ effects: editableCompartment.reconfigure(EditorView.editable.of(value)) })
 })
 
+watch(() => props.annotations, (value) => {
+  if (!view) return
+  view.dispatch({ effects: setAnnotationsEffect.of(value || []) })
+}, { deep: true })
+
 onBeforeUnmount(() => view?.destroy())
 
 defineExpose({
   focus: () => view?.focus(),
   find: () => view && openSearchPanel(view),
   getText: () => view?.state.doc.toString() || '',
+  selectRange: (from, to) => {
+    if (!view) return
+    const start = Math.max(0, Math.min(Number(from) || 0, view.state.doc.length))
+    const end = Math.max(start, Math.min(Number(to) || 0, view.state.doc.length))
+    view.dispatch({ selection: EditorSelection.single(start, end), effects: EditorView.scrollIntoView(start, { y: 'center' }) })
+    view.focus()
+  },
 })
 </script>

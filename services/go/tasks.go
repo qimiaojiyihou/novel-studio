@@ -8,13 +8,21 @@ import (
 
 const taskEventBuffer = 128
 
+type taskUsage struct {
+	PromptTokens     int `json:"promptTokens,omitempty"`
+	CompletionTokens int `json:"completionTokens,omitempty"`
+	CachedTokens     int `json:"cachedTokens,omitempty"`
+	TotalTokens      int `json:"totalTokens,omitempty"`
+}
+
 type taskEvent struct {
-	TaskID    string `json:"taskId"`
-	Type      string `json:"type"`
-	Delta     string `json:"delta,omitempty"`
-	Content   string `json:"content,omitempty"`
-	Error     string `json:"error,omitempty"`
-	CreatedAt string `json:"createdAt"`
+	TaskID    string     `json:"taskId"`
+	Type      string     `json:"type"`
+	Delta     string     `json:"delta,omitempty"`
+	Content   string     `json:"content,omitempty"`
+	Usage     *taskUsage `json:"usage,omitempty"`
+	Error     string     `json:"error,omitempty"`
+	CreatedAt string     `json:"createdAt"`
 }
 
 func newTaskEvent(taskID, eventType string) taskEvent {

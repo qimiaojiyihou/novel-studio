@@ -1,4 +1,4 @@
-import { taskAgentProfiles, taskAgentProfile, isTaskAgent } from './task-agent-profiles.js'
+import { taskAgentProfiles, taskAgentProfile, isTaskAgent, taskAgentProfileId, taskAgentProviderName } from './task-agent-profiles.js'
 import { agentRunSettings } from './agent-gateway-router.js'
 import { app, safeStorage } from 'electron'
 import fs from 'node:fs'
@@ -558,6 +558,10 @@ export function listGenerationRecords(input) {
   return promptStore().listGenerationRecords(input)
 }
 
+export function getProjectUsageSummary(projectId) {
+  return promptStore().getProjectUsageSummary(projectId)
+}
+
 export function createQualityReport(input) {
   return qualityStore().createReport(input)
 }
@@ -632,7 +636,7 @@ export function loadModelSettings() {
   }))
   const defaults = loadCodexSettings()
   for (const profile of profiles.filter(p => taskAgentProfile(p.id))) {
-    const settings = agentRunSettings(defaults, {}, profile.provider)
+    const settings = agentRunSettings(defaults, {}, taskAgentProviderName(profile.provider))
     profile.model = settings.codexModel
     profile.settings = { reasoningEffort: settings.codexReasoningEffort, fastMode: settings.codexFastMode, authMethod: settings.codexAuthMethod }
   }
@@ -725,12 +729,13 @@ export function loadCodexSettings() {
 
 export function saveCodexSettings(input) {
   if (input.applyToTaskRoutes !== true) return codexStore().updateProviderSettings(input)
-  if (!isTaskAgent(input.agentProvider)) throw new Error('请选择 Codex 或 Antigravity')
+  const profileId = taskAgentProfileId(input.agentProvider)
+  if (!profileId) throw new Error('请选择已支持的创作 Agent')
   const db = openDatabase()
   db.exec('BEGIN IMMEDIATE')
   try {
     const saved = codexStore().updateProviderSettings(input)
-    db.prepare('UPDATE task_routes SET model_profile_id = ?, updated_at = ?').run('agent:' + saved.agentProvider, timestamp())
+    db.prepare('UPDATE task_routes SET model_profile_id = ?, updated_at = ?').run(taskAgentProfileId(saved.agentProvider), timestamp())
     db.exec('COMMIT')
     return saved
   } catch (error) {
