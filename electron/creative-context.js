@@ -251,6 +251,7 @@ function addDraftSources(db, project, chapter, planning, input, { add, deduper, 
   }
   const query = terms([input.instruction, chapter.title, chapter.card_json, project.idea].join('\n'))
   const samples = db.prepare('SELECT * FROM author_style_samples WHERE project_id = ? AND active = 1 ORDER BY updated_at DESC').all(project.id)
+    .filter(sample => !input.excludeCurrentChapterStyleSamples || sample.chapter_id !== chapter.id)
     .sort((a, b) => score(b.reason + b.text, query) - score(a.reason + a.text, query))
     .slice(0, 3)
   for (const sample of samples) {

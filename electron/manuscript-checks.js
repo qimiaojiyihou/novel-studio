@@ -3,7 +3,7 @@ export function manuscriptCharacterCount(value = '') {
 }
 
 // Editorial findings are evidence, never instructions to silently rewrite a draft.
-export function checkManuscript(text = '', { targetLength = 0 } = {}) {
+export function checkManuscript(text = '', { targetLength = 0, lengthRange } = {}) {
   const source = String(text)
   const findings = []
   const add = (id, severity, reason, from, to, blocking = false) => findings.push({
@@ -24,7 +24,9 @@ export function checkManuscript(text = '', { targetLength = 0 } = {}) {
     seen.set(paragraph, match.index)
   }
   const hanCount = manuscriptCharacterCount(source)
-  if (targetLength > 0 && (hanCount < targetLength * .9 || hanCount > targetLength * 1.2)) {
+  if (lengthRange?.maximum > 0 && (hanCount < lengthRange.minimum || hanCount > lengthRange.maximum)) {
+    add('length', 'warning', `当前 ${hanCount} 中文字，本轮范围为 ${lengthRange.minimum}–${lengthRange.maximum} 字。`, 0, 0)
+  } else if (!lengthRange?.maximum && targetLength > 0 && (hanCount < targetLength * .9 || hanCount > targetLength * 1.2)) {
     add('length', 'warning', `当前 ${hanCount} 中文字，目标约 ${targetLength} 字；可局部扩写、删减或保留。`, 0, 0)
   }
   return { schemaVersion: 1, hanCount, findings, blocked: findings.some(item => item.blocking),

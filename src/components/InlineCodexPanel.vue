@@ -395,6 +395,7 @@ const streamingSource = ref('')
 const streamingOutput = ref('')
 const streamingStepId = ref('')
 const streamingAttempt = ref(1)
+const prosePolishing = ref(false)
 const streamingCandidateElement = ref(null)
 const conversationThreadElement = ref(null)
 const conversationCollapsed = ref(false)
@@ -479,6 +480,7 @@ const candidateIsJson = computed(() => !['planning_field', 'renderer_draft', 'ma
 const candidateText = computed(() => selectedCandidate.value?.payload?.text || selectedCandidate.value?.payload?.manuscript || '')
 const streamingText = computed(() => visibleCodexStream(streamingOutput.value))
 const streamingHeading = computed(() => {
+  if (prosePolishing.value) return '正在精修对白与叙述'
   if (streamingAttempt.value > 1) return streamingText.value ? '正在重新整理候选' : '正在进行结构校准'
   return streamingText.value ? '正在生成候选' : '正在准备候选'
 })
@@ -630,11 +632,16 @@ async function refresh(options = {}) {
     }
     const activeStepId = run.value?.currentStepId || run.value?.steps?.find((item) => ['pending', 'running'].includes(item.status))?.id || ''
     const activeStepHasCandidate = Boolean(activeStepId && run.value?.candidates?.some((candidate) => candidate.stepId === activeStepId))
-    const runIsGenerating = ['pending', 'running'].includes(run.value?.status) && !activeStepHasCandidate
+    const events = run.value?.events || []
+    const phaseEvent = events.findLast(event => event.agentStepId === activeStepId
+      && ['prose_polish_started', 'structured_retry'].includes(event.type))
+    prosePolishing.value = phaseEvent?.type === 'prose_polish_started'
+      && ['running', 'waiting_approval'].includes(run.value?.status) && !activeStepHasCandidate
+    const runIsGenerating = (['pending', 'running'].includes(run.value?.status) && !activeStepHasCandidate) || prosePolishing.value
     if (runIsGenerating && !streaming.value) beginStreaming(activeStepId)
     if (runIsGenerating && !streamingSource.value) {
-      const recovered = recoverCodexStream(run.value?.events || [], activeStepId)
-      streamingAttempt.value = recoverCodexStreamAttempt(run.value?.events || [], activeStepId)
+      const recovered = recoverCodexStream(events, activeStepId)
+      streamingAttempt.value = recoverCodexStreamAttempt(events, activeStepId)
       streamingSource.value = recovered
       streamingOutput.value = recovered
     }
@@ -672,6 +679,7 @@ function resetStreaming() {
   streamingOutput.value = ''
   streamingStepId.value = ''
   streamingAttempt.value = 1
+  prosePolishing.value = false
   streamAutoFollow = true
 }
 
@@ -730,6 +738,12 @@ function handleAgentEvent(event) {
   if (['run_started', 'inline_revision_started'].includes(event.type)) {
     resetStreaming()
     beginStreaming(event.payload?.stepId || '')
+    scheduleRefresh(80)
+    return
+  }
+  if (event.type === 'prose_polish_started') {
+    prosePolishing.value = true
+    flushTypewriter()
     scheduleRefresh(80)
     return
   }
