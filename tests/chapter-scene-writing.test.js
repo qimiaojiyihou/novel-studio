@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { chapterWritingScenes, compileChapterScene } from '../electron/chapter-scene-writing.js'
+import { GEMINI_SCENE_DRAFT_PROFILE, geminiDraftProfile } from '../electron/gemini-draft.js'
 
 test('each draft request includes only its scene, applicable prose and preceding story', () => {
   const scenes = [{ title: '算价钱', goal: '他舍不得这笔钱。' }, { title: '关窗', goal: '她合上窗户。' }]
@@ -68,6 +69,86 @@ test('scene writing injects compact present-character, world-rule, prior-state f
   assert.match(prompt, /他把门卡塞回袖口/)
   assert.match(prompt, /第 1 章人工直接定稿/)
   assert.doesNotMatch(prompt, /无关路人甲|绝不该出现在第一场|第十章才生效的秘密|烧毁旧账本/)
+})
+
+test('Gemini 起稿把可见变化放在文风和作者备忘前，保留事件、知情边界和指定原句', () => {
+  const scenes = [{
+    id: 'internal-id-101', title: '错认收据', pov: '周晴', time: '下班时', location: '维修铺',
+    presentCharacters: ['周晴', '老板'],
+    entryState: '周晴带着折过的旧收据进门。', obstacle: '老板准备关门，只肯按今天的价钱退。',
+    turn: '周晴指出背面另有老板的承诺，老板改按原价退。',
+    exitState: '老板已经承认原价，旧收据仍在周晴手中。',
+    goal: '让读者看出周晴见过这样的账目。', actionBeats: ['交代周晴在柜台干了三年。周晴展开旧收据。', '老板改口。'],
+    knowledgeChanges: ['老板看见收据背面的承诺。'],
+    continuityRisks: ['周晴此时还不知道老板与财务私下认识。'],
+    authorMemo: '结尾柜门仍开着。',
+  }]
+  const chapter = { chapter_no: 2, title: '纸背', manuscript: '目标章节现稿不能发送', card: { boundaryMode: 'exact', ending: '柜门还开着。' } }
+  const input = { project: { title: '试书', style: '叙述跟着周晴。' }, chapter, sceneDraftProfile: GEMINI_SCENE_DRAFT_PROFILE }
+  const generate = lengthDraft => compileChapterScene({ input, scenes, index: 0, preceding: '', targetLength: 2000, lengthDraft })
+  const first = generate()
+  const prompt = first.messages[1].content
+  assert.equal(first.scene.draftProfile, GEMINI_SCENE_DRAFT_PROFILE)
+  assert.ok(prompt.indexOf('【本场怎样发生变化】') < prompt.indexOf('【本书文风】'))
+  assert.ok(prompt.indexOf('【本场须发生的事】') < prompt.indexOf('【作者备忘，影响取舍和连续性】'))
+  assert.match(prompt, /【本场须发生的事】\n- 周晴展开旧收据。\n- 老板改口。\n【读者需要知道的背景，放进现场有用的地方】\n- 周晴在柜台干了三年/)
+  for (const expected of ['老板改按原价退', '旧收据仍在周晴手中', '周晴展开旧收据', '老板看见收据背面的承诺', '周晴此时还不知道', '作者指定的收尾原句：柜门还开着。', '结尾柜门仍开着']) assert.ok(prompt.includes(expected))
+  assert.doesNotMatch(prompt, /internal-id-101|目标章节现稿不能发送|【本场计划】/)
+  assert.match(first.messages[0].content, /用这次选择组织具体的问答、动作和细节/)
+  assert.match(first.messages[0].content, /依据本场计划的转折、行动和出口状态/)
+  assert.match(first.messages[0].content, /细写影响这次选择的内容；其他信息在需要时简要交代/)
+  assert.match(first.messages[0].content, /计划未明确哪一下是重点或存在歧义，遵循作者原定取舍/)
+  const retry = generate('本轮刚起的末场初稿。')
+  assert.equal(retry.scene.draftProfile, undefined)
+  assert.match(retry.messages[1].content, /【本场篇幅复核】.*\n本轮刚起的末场初稿。/)
+})
+
+test('起稿事实包跳过整书摘要和同章结算，保留当前场点名项和既往有效事实', () => {
+  const scene = { title: '取退押金', goal: '周晴要回押金', presentCharacters: ['周晴'],
+    obstacle: '老板认错了旧收据', actionBeats: ['周晴拿出旧收据'], continuityRisks: ['第三章才打开新抽屉'] }
+  const fact = (title, statement, data = {}, sourceId = '') => ({ title, status: 'open', sourceId, content: { statement, ...data } })
+  const input = {
+    project: { title: '维修铺' }, chapter: { id: 'chapter-2', chapter_no: 2, title: '押金' },
+    sceneDraftProfile: GEMINI_SCENE_DRAFT_PROFILE,
+    planningCenter: {
+      documents: { world: { content: { hardRules: '退押金须收据背面有签章' } } },
+      characters: [{ title: '周晴', data: { voice: '开口很短', secret: '实际是未来老板', desire: '终局收购维修铺' } }],
+    },
+    knowledgeCenter: { facts: [
+      fact('全书总纲', '周晴最终收购三个铺位', { category: 'outline' }, 'document:outline:logline'),
+      fact('第2章物件账本', '周晴已经取回两笔押金并点清'),
+      fact('第3章盘点', '周晴已认领新抽屉'),
+      fact('新抽屉', '抽屉暂寄柜台', {}, 'entity:item5'),
+      fact('旧收据', '周晴的旧收据背面有签章', {chapterNo: 2}, 'chapter:chapter-2'),
+      fact('第1章手伤', '周晴右手还缠着药布'),
+    ] },
+  }
+  const result = compileChapterScene({ input, scenes: [scene], index: 0, preceding: '' }).messages[1].content
+  assert.match(result, /退押金须收据背面有签章/)
+  assert.match(result, /旧收据背面有签章/)
+  assert.match(result, /周晴右手还缠着药布/)
+  assert.match(result, /开口很短/)
+  assert.doesNotMatch(result, /最终收购三个铺位|两笔押金并点清|已认领新抽屉|抽屉暂寄柜台|实际是未来老板|终局收购维修铺/)
+})
+
+test('Codex 起稿仍保留原角色资料、认可样本、场景计划和篇幅指令', () => {
+  const scene = { title: '等回信', pov: '周晴', actionBeats: ['交代周晴守店三年。她收到回信。'] }
+  const profile = geminiDraftProfile({ provider: 'codex', model: 'gpt-6.2-astra', task: 'chapter',
+    sourceMode: 'plan', sceneCount: 1, lengthRange: {target: 2100}, instruction: '2000–2300 字' })
+  assert.equal(profile, null)
+  const result = compileChapterScene({
+    input: { project: {title: '维修铺', style: '冷面叙述。'}, chapter: {chapter_no: 1, title: '回信'},
+      planningCenter: {characters: [{ title: '周晴', data: { secret: '秘密留作叙事依据' } }]}, ...profile },
+    authorStyleSamples: [{ reason: '同章认可写法', text: '过去已认可的片段。' }],
+    scenes: [scene], index: 0, preceding: '', targetLength: 2100,
+  })
+  const prompt = result.messages[1].content
+  assert.equal(result.scene.draftProfile, undefined)
+  assert.match(prompt, /【本场计划】\n\{"title":"等回信"/)
+  assert.match(prompt, /秘密留作叙事依据/)
+  assert.match(prompt, /过去已认可的片段/)
+  assert.match(prompt, /本场以 2100 个中文字为中心/)
+  assert.doesNotMatch(prompt, /【本场怎样发生变化】|【读者需要知道的背景/)
 })
 
 test('scene writing checkpoints completed scenes and resumes from the failed scene on retry', async () => {

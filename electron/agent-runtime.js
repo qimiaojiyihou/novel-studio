@@ -4,6 +4,7 @@ import { CodexCancelledError } from './codex-agent-gateway.js'
 import { cleanPlanningFieldText } from './generated-text.js'
 import { checkManuscript, manuscriptCharacterCount } from './manuscript-checks.js'
 import { applyTextPatches, assertProtectedText } from './manuscript-patches.js'
+import { applyProseCuts, proseCutMessages, PROSE_CUT_SCHEMA } from './prose-polish.js'
 import { normalizePlanningChapterBundleCandidate, normalizePlanningDocumentBundleCandidate, normalizePlanningEntityBundleCandidate } from './planning-bundle.js'
 import { COLLABORATIVE_WORKFLOW_ID, collaborativeExecution, collaborativeRepairInput, reviewedIssues } from './collaborative-writing.js'
 
@@ -25,6 +26,23 @@ export function manuscriptLengthRange(targetLength) {
     minimum: Math.floor(target * 0.9),
     maximum: Math.ceil(target * 1.2),
   } : null
+}
+
+function codexPromptSettings(run, step, mirror, prepared) {
+  return {
+    isolatedScene: Boolean(prepared.isolatedScene || prepared.prosePolish),
+    mirrorRoot: mirror.root,
+    workspaceRoot: mirror.workspaceRoot || mirror.root,
+    projectId: run.projectId,
+    stepLabel: step.key,
+    displayTitle: prepared.displayTitle || '',
+    agentProvider: prepared.agentProvider || run.modelRoutes?.agentProvider || 'codex',
+    collaborativeStage: run.modelRoutes?.activeStage || '',
+    model: prepared.model || '',
+    reasoningEffort: prepared.reasoningEffort || '',
+    fastMode: Boolean(prepared.fastMode),
+    authMethod: prepared.authMethod || '',
+  }
 }
 
 function candidatePayload(task, result, { fieldLabel = '', candidateType = '', target = null } = {}) {
@@ -367,8 +385,11 @@ export class AgentRuntime {
           generationRecordId: result.generationRecordId || '',
           contextDiagnostics: result.contextDiagnostics || null,
           modelSnapshot: result.modelSnapshot || null,
+          ...(result.prosePolish && { prosePolish: result.prosePolish }),
           ...(result.sceneRecords?.length ? { sceneRecords: result.sceneRecords, resumedScenes: result.resumedScenes || 0 } : {}),
-          localCheck: step.task === 'chapter' ? checkManuscript(payload.manuscript, { targetLength: run.modelRoutes?.targetLength }) : null,
+          localCheck: step.task === 'chapter' ? checkManuscript(payload.manuscript, {
+            targetLength: run.modelRoutes?.targetLength, lengthRange: result.prosePolish,
+          }) : null,
         },
       })
       await this.onCandidateCreated({ run, step, candidate, result })
@@ -575,6 +596,9 @@ export class AgentRuntime {
       const manuscript = parts.join('\n\n')
       const assembled = { backend: result.backend, modelSnapshot: result.modelSnapshot, outputStarted: true,
         structuredOutput: { manuscript }, content: manuscript, sceneRecords, sceneDrafts, resumedScenes: resumedDrafts.length, lengthRepairNote, generationRecordId: prepared.generationRecordId }
+      if (prepared.prosePolish) {
+        await this._polishProse({ run, step, prepared, result: assembled, signal, settings: codexPromptSettings(run, step, mirror, prepared) })
+      }
       await this.completeCodexGeneration({ prepared, result: assembled, status: 'completed', attempt: 1 })
       return assembled
     } catch (error) {
@@ -589,7 +613,55 @@ export class AgentRuntime {
     }
   }
 
+  async _polishProse({ run, step, prepared, result, signal, settings }) {
+    if (!prepared.prosePolish) return
+    const manuscript = candidatePayload('chapter', result).manuscript
+    if (typeof manuscript !== 'string' || !manuscript.trim()) return
+    const before = manuscriptCharacterCount(manuscript)
+    const { minimum = 0, maximum = 0 } = prepared.prosePolish
+    if (before <= minimum) {
+      result.prosePolish = { status: 'draft_kept', cuts: [], before, after: before, minimum, maximum, overBy: 0 }
+      return
+    }
+    this._emit(run.id, 'prose_polish_started', { stepId: step.id })
+    try {
+      const reply = await this.codexGateway.prompt({
+        agentRunId: run.id,
+        agentStepId: step.id,
+        messages: proseCutMessages({ manuscript, ...prepared.prosePolish }),
+        outputSchema: PROSE_CUT_SCHEMA,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(240000)]),
+        allowExecFallback: false,
+        settings: { ...settings, isolatedScene: true, publishOutput: false, stepLabel: '正文精修', displayTitle: '正文精修 · ' + prepared.displayTitle },
+      })
+      if (signal.aborted) throw new CodexCancelledError()
+      if (!['cuts', 'dialogueEdits', 'narrationEdits'].some(key => Array.isArray(reply.structuredOutput?.[key]))) {
+        throw new Error('正文精修未返回删减建议')
+      }
+      const revised = applyProseCuts(manuscript, reply.structuredOutput, prepared.prosePolish)
+      result.manuscript = revised.manuscript
+      result.structuredOutput = { ...result.structuredOutput, manuscript: revised.manuscript }
+      result.prosePolish = {
+        status: revised.manuscript !== manuscript ? 'applied' : 'no_changes', cuts: revised.cuts,
+        ...(revised.dialogueEdits?.length && { dialogueEdits: revised.dialogueEdits }),
+        ...(revised.narrationEdits?.length && { narrationEdits: revised.narrationEdits }),
+        before, after: manuscriptCharacterCount(revised.manuscript),
+        usage: reply.usage || {},
+      }
+    } catch {
+      if (signal.aborted) throw new CodexCancelledError()
+      result.prosePolish = { status: 'draft_kept', cuts: [], before, after: before }
+    }
+    if (maximum > 0) {
+      result.prosePolish.minimum = minimum
+      result.prosePolish.maximum = maximum
+      result.prosePolish.overBy = Math.max(0, result.prosePolish.after - maximum)
+    }
+    this._emit(run.id, 'prose_polish_completed', { stepId: step.id, ...result.prosePolish })
+  }
+
   async _sendCodex({ run, step, mirror, prepared, signal, extra, attempt = extra.structuredRepair?.attempt || 1 }) {
+    const settings = codexPromptSettings(run, step, mirror, prepared)
     try {
       const result = await this.codexGateway.prompt({
         agentRunId: run.id,
@@ -601,25 +673,13 @@ export class AgentRuntime {
         // The ACP gateway already publishes live updates on codex:event.
         // Re-emitting every token as agent:event made assistant views reread
         // the full run on every text fragment.
-        settings: {
-          isolatedScene: Boolean(prepared.isolatedScene),
-          mirrorRoot: mirror.root,
-          workspaceRoot: mirror.workspaceRoot || mirror.root,
-          projectId: run.projectId,
-          stepLabel: step.key,
-          displayTitle: prepared.displayTitle || '',
-          agentProvider: prepared.agentProvider || run.modelRoutes?.agentProvider || 'codex',
-          collaborativeStage: run.modelRoutes?.activeStage || '',
-          model: prepared.model || '',
-          reasoningEffort: prepared.reasoningEffort || '',
-          fastMode: Boolean(prepared.fastMode),
-          authMethod: prepared.authMethod || '',
-        },
+        settings,
       })
       if (signal.aborted) throw new CodexCancelledError()
       if (prepared.isolatedScene && (typeof result.structuredOutput?.manuscript !== 'string' || !result.structuredOutput.manuscript.trim())) {
         throw Object.assign(new Error('分场写作未返回本场正文'), { name: 'InvalidSceneOutput', codexPartialResult: result })
       }
+      if (prepared.prosePolish && !prepared.isolatedScene) await this._polishProse({ run, step, prepared, result, signal, settings })
       await this.completeCodexGeneration({ prepared, result, status: 'completed', attempt })
       if (prepared.generationRecordId) result.generationRecordId = prepared.generationRecordId
       result.contextDiagnostics = prepared.promptSnapshot?.contextDiagnostics || null

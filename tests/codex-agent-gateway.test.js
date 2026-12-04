@@ -583,3 +583,18 @@ test('scene calls use separate empty working directories and never resume a prev
     assert.doesNotMatch(requests[1].prompt[0].text, /甲场独有样本|旧会话|受控创作目录/)
   } finally { await gateway.shutdown() }
 })
+
+test('isolated editorial output is parsed without being published to the writing stream', async () => {
+  const streamed = [], stored = []
+  const { gateway } = createFakeGateway({
+    onGlobalEvent: event => streamed.push(event),
+    repository: { appendEvent: event => stored.push(event) },
+  })
+  try {
+    const result = await gateway.prompt({ agentRunId: 'run', agentStepId: 'chapter',
+      messages: [{ role: 'user', content: '内部编辑建议' }], settings: { isolatedScene: true, publishOutput: false } })
+    assert.deepEqual(result.structuredOutput, { goal: '进入医院' })
+    assert.ok(!streamed.some(event => event.type === 'text_delta'))
+    assert.ok(!stored.some(event => event.type === 'text_delta'))
+  } finally { await gateway.shutdown() }
+})

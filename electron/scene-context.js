@@ -37,16 +37,17 @@ export function sceneHistory(text, scenes = []) {
   return [...endings, '〔本章较早正文已节选〕', recent].join('\n\n')
 }
 
-export function fitSceneContext({ title, plan, instructions, directions, system, style, facts = '', previous, history, reference, clues = [], maxChars, displayTitle, outputSchema, repair }) {
+export function fitSceneContext({ title, plan, planFirst = false, instructions, directions, system, style, facts = '', previous, history, reference, clues = [], maxChars, displayTitle, outputSchema, repair }) {
   const budgetChars = Math.min(MAX_CHARS, maxChars > 0 ? maxChars : MAX_CHARS)
   const slots = { style, facts, previous, history, reference }
   let sentClues = clues
   const inputs = { ...slots }
   const messages = () => [{ role: 'system', content: system }, { role: 'user', content: [
     title,
+    planFirst && plan,
     slots.style && '【本书文风】\n' + slots.style,
     slots.facts && '【本场人物与硬规则约束】\n' + slots.facts,
-    plan,
+    !planFirst && plan,
     (slots.previous || slots.history) && '【本书前文】\n' + [slots.previous, slots.history].filter(Boolean).join('\n\n'),
     sentClues.length && '【本场相关旧线索】卡片是作者备忘。只按本场可见证据推进，保留人物知情边界；原文短引仅核对前情。\n' + sentClues.map(c => c.text).join('\n'),
     ...instructions, slots.reference, ...directions,

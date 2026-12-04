@@ -688,6 +688,7 @@ export class CodexAgentGateway {
       }
       session.activeStepId = agentStepId
       session.onEvent = onEvent
+      session.publishOutput = settings.publishOutput !== false
       session.events = []
       session.content = ''
       session.outputStarted = false
@@ -973,6 +974,7 @@ export class CodexAgentGateway {
     if (['text_delta', 'reasoning', 'plan', 'tool_call', 'tool_result', 'usage'].includes(type)) session.outputStarted = true
     if (type === 'text_delta') session.content += event.text
     if (session.events.length < 200) session.events.push(event)
+    if (session.publishOutput === false) return
     this.eventBuffer.push({ agentRunId, agentStepId: session.activeStepId, type,
       text: event.text, summary: event.text.slice(0, 500), payload: params.update })
     session.onEvent?.(event)

@@ -180,6 +180,12 @@ test('style samples stay distinct from facts, protections use authoritative sour
   const context=buildCreativeContext(db,{projectId:'p',chapterId:'c'})
   assert.match(context.text,/只参考表达与取舍/)
   assert.equal(context.sources.filter(item=>item.targetKey.startsWith('style_sample')).length,1)
+  const planDraft = { projectId: 'p', chapterId: 'c', task: 'chapter', intent: 'draft', sourceMode: 'plan' }
+  const ordinary = buildCreativeContext(db, planDraft)
+  assert.equal(ordinary.sources.filter(item => item.targetKey.startsWith('style_sample')).length, 1)
+  const fresh = buildCreativeContext(db, { ...planDraft, excludeCurrentChapterStyleSamples: true })
+  assert.equal(fresh.sources.filter(item => item.targetKey.startsWith('style_sample')).length, 0)
+  assert.doesNotMatch(fresh.text, /周砚付了摊位租金。/)
   const finalRepo=createFinalizationRepository(db)
   finalRepo.start({projectId:'p',chapterId:'c',reviewer})
   const backup=createProjectBackup(db,'p')

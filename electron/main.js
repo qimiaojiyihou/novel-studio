@@ -5,6 +5,7 @@ import { PROMPT_SNAPSHOT_SCHEMA_VERSION } from './prompt-templates.js'
 import { loadSceneForeshadows, createManuscriptRecall } from './scene-foreshadow.js'
 import { chapterWritingScenes, compileChapterScene } from './chapter-scene-writing.js'
 import { loadWorldStateBeforeChapter } from './world-state-ledger.js'
+import { geminiDraftProfile } from './gemini-draft.js'
 import { selectVoiceSamples, voicePassage } from './reference-voice.js'
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, safeStorage } from 'electron'
 import { createReaderPublisher } from './reader-publisher.js'
@@ -445,7 +446,15 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
     : undefined
   const codexSettings = bookAgentSettings(run.projectId)
   const agentProvider = normalizeAgentProvider(run.modelRoutes?.agentProvider ?? codexSettings?.agentProvider)
+  const codexModel = run.modelRoutes?.codexModel ?? agentProviderModel(codexSettings, agentProvider)
+  const configuredLength = manuscriptLengthRange(run.modelRoutes?.targetLength)
   const scenes = chapterWritingScenes({ task: step.task, intent, chapter }, agentProvider, step)
+  const geminiDraft = geminiDraftProfile({
+    task: step.task, sourceMode: inlineAction?.sourceMode, provider: agentProvider,
+    model: codexModel, sceneCount: scenes.length, lengthRange: configuredLength, instruction: inlineAction?.instruction,
+    revision: extra.collaborativeRepair || inlineAction?.revision || inlineAction?.patchSource || inlineAction?.conversationMode === 'discuss',
+  })
+  const lengthRange = geminiDraft?.lengthRange ?? configuredLength
   const foreshadows = scenes.length ? loadSceneForeshadows(openDatabase(), run.projectId, chapter.chapter_no) : []
   const previousChapters = new Map(scenes.length ? workspace.chapters.filter(c => c.chapter_no < chapter.chapter_no).map(c => [c.chapter_no, c.manuscript]) : [])
   const recallManuscript = scenes.length ? createManuscriptRecall(previousChapters, planningCenter?.characters?.map(c => c.title)) : null
@@ -458,11 +467,12 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
     styleText: promptContext?.style?.mergedText,
     task: step.task,
     intent,
+    ...(geminiDraft && { sourceMode: 'plan', excludeCurrentChapterStyleSamples: geminiDraft.excludeCurrentChapterStyleSamples }),
     sceneDependenciesOnly: true,
   }) : null
-  const sceneStyleSamples = scenes.length
-    ? openDatabase().prepare('SELECT text, reason FROM author_style_samples WHERE project_id = ? AND active = 1 ORDER BY updated_at DESC LIMIT 4').all(run.projectId)
-    : []
+  const sceneStyleSamples = scenes.length ? (geminiDraft?.excludeCurrentChapterStyleSamples
+    ? openDatabase().prepare('SELECT text, reason FROM author_style_samples WHERE project_id = ? AND active = 1 AND chapter_id IS NOT ? ORDER BY updated_at DESC LIMIT 4').all(run.projectId, chapter.id)
+    : openDatabase().prepare('SELECT text, reason FROM author_style_samples WHERE project_id = ? AND active = 1 ORDER BY updated_at DESC LIMIT 4').all(run.projectId)) : []
   const sceneManualHandoffNote = scenes.length
     ? (sceneDependencies?.items?.find(item => item.targetKey.endsWith(':manual-handoff-index'))?.text || '')
     : ''
@@ -479,11 +489,12 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
     task: step.task,
     intent,
     sourceMode: inlineAction?.sourceMode,
+    ...(geminiDraft && { excludeCurrentChapterStyleSamples: geminiDraft.excludeCurrentChapterStyleSamples }),
     localRevision,
   })
   const codexRunSettings = {
     agentProvider,
-    model: run.modelRoutes?.codexModel ?? agentProviderModel(codexSettings, agentProvider),
+    model: codexModel,
     reasoningEffort: run.modelRoutes?.codexReasoningEffort ?? agentProviderReasoningEffort(codexSettings, agentProvider),
     fastMode: agentProvider === 'codex' && (run.modelRoutes?.codexFastMode ?? Boolean(codexSettings?.fastMode)),
     authMethod: ['antigravity','grok'].includes(agentProvider) ? 'cached_token' : run.modelRoutes?.codexAuthMethod ?? (agentProvider === 'claude' ? codexSettings?.claudeAuthMethod || 'cli' : codexSettings?.authMethod || 'chatgpt'),
@@ -521,7 +532,6 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
   const cursorOffset = Math.max(0, Math.min(Number(target?.cursorOffset ?? manuscript.length), manuscript.length))
   const selectionFrom = Math.max(0, Math.min(Number(target?.selectionFrom || 0), manuscript.length))
   const selectionTo = Math.max(selectionFrom, Math.min(Number(target?.selectionTo || 0), manuscript.length))
-  const lengthRange = manuscriptLengthRange(run.modelRoutes?.targetLength)
   const selectedSourceGeneration = target?.sourceGenerationId ? getGenerationRecord(target.sourceGenerationId) : null
   if (target?.sourceGenerationId && (!selectedSourceGeneration || selectedSourceGeneration.projectId !== run.projectId)) {
     throw new Error('待评审生成记录不存在或不属于当前项目')
@@ -607,6 +617,7 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
     protectedPassages: rewriteProtectedPassages(step.task, intent, run.projectId, chapter),
     localRevision,
     sceneInstruction: inlineRevision?.instruction || inlineAction?.instruction || step.input?.instruction || '',
+    ...(geminiDraft && { proseDirection: geminiDraft.proseDirection, sceneDraftProfile: geminiDraft.sceneDraftProfile }),
     intent,
     project: promptProject,
     chapter,
@@ -645,7 +656,8 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
       currentValue: '', nearbyContext: JSON.stringify({ genre: workspace.project.genre, idea: workspace.project.idea }),
       boundaries: '同时生成故事前提、阅读承诺、核心冲突、主角、关键世界硬规则和总纲；字段必须具体、可判定且能转化为人物行动。',
     } : inlineAction ? inlinePlanningInput({ step, workspace, planningCenter, chapter }) : undefined,
-    instruction: [...baseInstructionParts, inlineRevisionInstruction, extra.collaborativeRepair ? '仅修复作者勾选的问题；保留其他情节、人物声音、有效句子和结局。返回完整候选正文。' : ''].filter(Boolean).join('\n'),
+    instruction: [...baseInstructionParts, inlineRevisionInstruction, geminiDraft?.proseDirection,
+      extra.collaborativeRepair ? '仅修复作者勾选的问题；保留其他情节、人物声音、有效句子和结局。返回完整候选正文。' : ''].filter(Boolean).join('\n'),
   }
   const sceneTemplate = scenes.length ? normalizedTemplate(step.task, promptContext) : null
   const compiled = scenes.length ? { messages: [], snapshot: {
@@ -655,7 +667,7 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
   const previousStep = [...(run.steps || [])]
     .filter((candidateStep) => Number(candidateStep.position) < Number(step.position) && candidateStep.promptSnapshot?.contextSources?.length)
     .sort((left, right) => Number(right.position) - Number(left.position))[0]
-  const conversationScopeKey = inlineAction?.conversationScope?.reusable ? inlineAction.conversationScope.key : ''
+  const conversationScopeKey = !geminiDraft && inlineAction?.conversationScope?.reusable ? inlineAction.conversationScope.key : ''
   const deltaContext = !scenes.length && !rendererDraftContext && conversationScopeKey ? buildContextDelta({
     currentContext: effectiveLongContext,
     previousSnapshot: previousStep?.promptSnapshot,
@@ -733,6 +745,13 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
   })
   return {
     sceneCount: scenes.length,
+    ...(geminiDraft && { prosePolish: {
+      ending: chapter.card?.ending || chapter.scenePlan?.scenes?.at(-1)?.exitState || '',
+      instruction: inlineAction?.instruction || '',
+      minimum: lengthRange?.minimum || 0,
+      maximum: lengthRange?.maximum || 0,
+      protectedText: chapter.card?.boundaryMode === 'exact' ? [chapter.card.ending] : [],
+    } }),
     prepareScene: scenes.length ? (index, preceding, retryOfId, lengthDraft, precedingScenes) => {
       const sceneTitle = `${displayTitle} · 第${index + 1}场 ${String(scenes[index].title || `场景 ${index + 1}`).slice(0, 120)}`
       const snapshot = compileChapterScene({ input: promptInput, scenes, index, previousEnding, preceding, precedingScenes, lengthDraft, foreshadows, recallManuscript, previousManuscript: no => previousChapters.get(no),
@@ -791,6 +810,7 @@ async function completeCodexGeneration({ prepared, result, error, status, attemp
       usage: result?.usage || {},
       ...(result?.sceneRecords && { sceneRecords: result.sceneRecords }),
       ...(result?.lengthRepairNote && { lengthRepairNote: result.lengthRepairNote }),
+      ...(result?.prosePolish && { prosePolish: result.prosePolish }),
       ...(result?.sentPromptHash && { sentPromptHash: result.sentPromptHash,
         sessionFingerprint: result.sessionId ? createHash('sha256').update(result.sessionId).digest('hex') : '' }),
     },
