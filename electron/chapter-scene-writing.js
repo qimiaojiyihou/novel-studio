@@ -46,7 +46,7 @@ export function compileChapterScene({ input, scenes, index, previousEnding, prec
   if (passage && clues.length < 3) clues.push(passage)
   const fitted = fitSceneContext({
     clues,
-    system: '根据给出的本书材料写当前一场，用连续的小说正文回答。只写当前计划的动作和落点，承接前文，避免回放上一场。无需调用工具、读取文件或查找资料。只返回 JSON 对象，manuscript 字段放正文，不加标题、场次、写作说明或分隔符。' + FORESHADOW_WRITING_RULE,
+    system: '根据给出的本书材料写当前一场，用连续的小说正文回答。兑现本场必要事件和落点，承接前文，避免回放上一场。无需调用工具、读取文件或查找资料。只返回 JSON 对象，manuscript 字段放正文，不加标题、场次、写作说明或分隔符。' + FORESHADOW_WRITING_RULE,
     displayTitle, outputSchema, maxChars, repair: Boolean(lengthDraft),
     style: [...voice, ...styleSettings].join('\n'), history: redact(history),
     previous: redact((previousEnding || '').slice(-1800)),
@@ -54,6 +54,7 @@ export function compileChapterScene({ input, scenes, index, previousEnding, prec
     title: `《${input.project.title}》第${chapter.chapter_no}章《${chapter.title}》 · ${location}`,
     plan: '【本场计划】\n' + JSON.stringify(scene),
     instructions: [...writingRequirements,
+      '场景计划中必须发生的事件、物件、状态和知情边界需要兑现；示例台词、比喻与建议动作帮助理解意图，除作者明确要求保留的内容外可重新设计。文风按项目、分卷、章节顺序继承，冲突时章节明确要求优先，其次分卷。',
       input.sceneInstruction && '【作者本次要求】\n' + input.sceneInstruction],
     directions: [
       budget && `【篇幅】全章目标 ${targetLength} 个中文字，已写 ${written} 字。本场以 ${budget.target} 个中文字为中心，标点、空格不计。把篇幅用在改变判断的经过、人物的反应和选择的后果；过场从简。`,

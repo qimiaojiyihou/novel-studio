@@ -153,7 +153,7 @@ function planningHasContent(planningCenter, kinds) {
   return kinds.some((kind) => Object.values(documents[kind] || {}).some((value) => cleanText(value)))
 }
 
-export function buildReadinessReport({ project = {}, chapter = {}, planningCenter = {}, knowledgeCenter = {}, intent = 'draft', cursorOffset = 0 } = {}) {
+export function buildReadinessReport({ project = {}, chapter = {}, planningCenter = {}, knowledgeCenter = {}, intent = 'draft', sourceMode = '', cursorOffset = 0 } = {}) {
   const cardChecks = validateChapterCard(chapter.card || {})
   const sceneChecks = validateScenePlan(chapter.scenePlan || chapter.scene_plan_json || chapter.scene_plan || '')
   const checks = [
@@ -165,7 +165,7 @@ export function buildReadinessReport({ project = {}, chapter = {}, planningCente
     check('context-project', '项目题材和核心想法已填写', cleanText(project.genre) && cleanText(project.idea), { critical: true }),
   ]
   const manuscript = String(chapter.manuscript || '')
-  if (intent === 'draft') checks.push(check('intent-draft-empty', '首稿模式用于空白正文', !manuscript.trim(), { critical: true, detail: '已有正文请选择续写或整章重写。' }))
+  if (intent === 'draft') checks.push(check('intent-draft-empty', sourceMode === 'plan' ? '按规划生成完整候选' : '首稿模式用于空白正文', sourceMode === 'plan' || !manuscript.trim(), { critical: true, detail: sourceMode === 'plan' ? '候选需确认后写入正文。' : '已有正文请选择续写或整章重写。' }))
   if (intent === 'continue') {
     const offset = Math.max(0, Math.min(Number(cursorOffset || 0), manuscript.length))
     checks.push(check('intent-continue-prefix', '光标前已有可承接正文', Boolean(manuscript.slice(0, offset).trim()), { critical: true }))

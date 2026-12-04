@@ -157,6 +157,8 @@ test('readiness is a soft creative gate but distinguishes generation intent risk
     project: { genre: '都市悬疑', idea: '追查病历' }, chapter: { card: validCard, scenePlan: validPlan, manuscript: '已有正文' }, planningCenter, intent: 'draft',
   })
   assert.equal(occupiedDraft.checks.find((item) => item.id === 'intent-draft-empty').passed, false)
+  const planDraft = buildReadinessReport({ project: { genre: '都市悬疑', idea: '追查病历' }, chapter: { card: validCard, scenePlan: validPlan, manuscript: '已有正文' }, planningCenter, intent: 'draft', sourceMode: 'plan' })
+  assert.equal(planDraft.checks.find((item) => item.id === 'intent-draft-empty').passed, true)
   const continuation = buildReadinessReport({
     project: { genre: '都市悬疑', idea: '追查病历' }, chapter: { card: validCard, scenePlan: validPlan, manuscript: '前文\n后文' }, planningCenter, intent: 'continue', cursorOffset: 2,
   })

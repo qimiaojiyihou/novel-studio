@@ -133,3 +133,16 @@ test('oversize mandatory material is reported before sending; a matched quotatio
   assert.throws(() => compileChapterScene({ ...opts, lengthDraft: '全'.repeat(8400) }), { name: 'SceneRepairContextTooLarge' })
   assert.throws(() => compileChapterScene({ ...opts, input: { ...input, sceneInstruction: '约定'.repeat(8000) } }), { name: 'SceneContextTooLarge' })
 })
+
+test('从规划分场起稿不带目标章旧稿和其他场选段', () => {
+  const scenes = [{ title: '发现钥匙', goal: '拿到钥匙', exitState: '钥匙在口袋' }, { title: '打开门', goal: '走到门口' }]
+  const input = { task: 'chapter', intent: 'draft', sourceMode: 'plan', project: { title: '旧站', style: '冷静写实' }, chapter: { id: 'c', chapter_no: 5, title: '钥匙', manuscript: '目标章旧稿独有五块钱', scenePlan: { scenes } }, promptContext: { style: { sources: [{ scopeType: 'chapter', label: '章节级', text: '限制视角' }] } } }
+  const result = compileChapterScene({ input, scenes, index: 0, preceding: '', previousEnding: '前章得知位置', targetLength: 2500 })
+  const messages = JSON.stringify(result.messages)
+  assert.doesNotMatch(messages, /目标章旧稿独有五块钱|打开门/)
+  assert.match(messages, /拿到钥匙/)
+  assert.match(messages, /前章得知位置/)
+  assert.match(messages, /冷静写实/)
+  assert.match(messages, /限制视角/)
+  assert.match(messages, /示例台词/)
+})

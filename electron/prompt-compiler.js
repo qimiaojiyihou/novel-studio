@@ -298,7 +298,7 @@ function taskDetails(task, input) {
       `待修复候选：${input.sourceText || ''}`,
       stopContract,
     ].join('\n')
-    return ['正文模式：空白章节首稿。返回完整章节候选。', stopContract].join('\n')
+    return ['正文模式：从已确认的规划起稿。依据章节事实、人物知情范围和章末边界，重新设计动作与对白并返回完整章节候选。', stopContract].join('\n')
   }
   return ''
 }
@@ -311,8 +311,13 @@ function uniqueParts(parts) {
   return [...new Set(parts.map((part) => String(part || '').trim()).filter(Boolean))]
 }
 
-export function normalizedTemplate(task, promptContext, intent) {
+export function normalizedTemplate(task, promptContext, intent, sourceMode) {
   const builtin = builtInPromptTemplate(task)
+  if (task === 'chapter' && sourceMode === 'plan') return { ...builtin, content: {
+    system: CORE_SYSTEM_RULES,
+    request: '从规划起草完整一章。关键事件、物件、人物状态和章界须兑现；示例对白、比喻和动作建议供理解意图，除作者明确要求保留的内容外可重新设计。只返回候选正文。',
+    outputContract: builtin.content.outputContract,
+  } }
   const wholeRewrite = task === 'chapter' && intent === 'rewrite'
   const fallback = wholeRewrite ? { ...builtin, content: {
     system: CORE_SYSTEM_RULES,
@@ -385,6 +390,11 @@ function modernCreativeRules(input) {
 }
 
 export function compilePrompt(input = {}) {
+  if (input.task === 'chapter' && input.sourceMode === 'plan') {
+    input = { ...input, intent: 'draft', sourceText: '', sourceGeneration: undefined,
+      manuscriptPrefix: '', manuscriptSuffix: '', protectedPassages: [],
+      chapter: input.chapter ? { ...input.chapter, manuscript: '' } : input.chapter }
+  }
   const task = input.task || 'chapter'
   if (task === 'planning_field' && (input.referenceStyleAnalysis || isReferenceDraftTarget(input.creativeExecution?.target))) {
     const trial = input.referenceMode === 'trial' || input.creativeExecution?.target?.kind === 'reference_trial_draft'
@@ -401,7 +411,7 @@ export function compilePrompt(input = {}) {
       contextSources: [], contextDiagnostics: null,
     } }
   }
-  const template = normalizedTemplate(task, input.promptContext, input.intent)
+  const template = normalizedTemplate(task, input.promptContext, input.intent, input.sourceMode)
   const promptProfile = task === 'planning_field'
     ? (input.promptProfile || planningPromptProfile(input.planning || {}))
     : ''
@@ -509,6 +519,10 @@ export function compilePrompt(input = {}) {
     const section = item && guideSection(item.text)
     if (section) referenceContext = referenceContext.replace(item.text, () => item.text.slice(0, section.start) + item.text.slice(section.end))
   }
+  if (input.sourceMode === 'plan' && input.longContext?.items && styles.sources.some(source => source.scopeType === 'project' && source.text)) {
+    const projectStyleItem = input.longContext.items.find(item => item.targetKey === styleKey)
+    if (projectStyleItem?.text) referenceContext = referenceContext.replace(projectStyleItem.text, '')
+  }
   const styleLines = styles.sources.flatMap((source) => [
     source.text ? `${source.label || source.scopeType}文风：${source.text}` : '',
     source.style && Object.keys(source.style).length ? `${source.label || source.scopeType}结构化文风：${JSON.stringify(source.style)}` : '',
@@ -524,6 +538,7 @@ export function compilePrompt(input = {}) {
     '【已确认参考上下文】',
     referenceContext,
     styleLines.length ? '\n【文风继承】\n' + styleLines.join('\n') : '',
+    styleLines.length && writing ? '文风按项目、分卷、章节的顺序继承；有冲突时，作者明确设置的章节要求优先，其次是分卷要求。其余项目要求继续生效。' : '',
     addons.length ? '\n【叠加写作要求】\n' + addons.map((addon) => `- ${addon.name}：${addon.content}`).join('\n') : '',
     voiceText,
     detailDirection,
@@ -534,7 +549,7 @@ export function compilePrompt(input = {}) {
       input.chapter?.card?.resistance && `阻力：${input.chapter.card.resistance}`,
       input.chapter?.card?.ending && `章末落点：${input.chapter.card.ending}`,
       '按本书已有场景安排和本次要求落笔。根据时间地点、人物各自想促成的结果、掌握的物件和消息，写出他们此刻会做的动作或说的话；视角人物只能据自己所知作出判断。',
-      '沿用本书文风和前文的语气、用词与停顿。决定结果的动作与答话写足，经过和重复流程从简。按本次生成方式衔接原稿，在规定的落点收住，篇幅遵循本章目标。',
+      input.sourceMode === 'plan' ? '沿用本书文风和前文的语气、用词与停顿。决定结果的动作与答话写足，经过和重复流程从简。按本章规划从头写起，在规定的落点收住，篇幅遵循本章目标。' : '沿用本书文风和前文的语气、用词与停顿。决定结果的动作与答话写足，经过和重复流程从简。按本次生成方式衔接原稿，在规定的落点收住，篇幅遵循本章目标。',
     ].filter(Boolean).join('\n') : '',
     task === 'rewrite' && rewritePreset?.id === 'reference-selection' ? `当前作品《${input.project?.title || '未命名'}》 · ${input.chapter?.title || '当前章节'}` : '',
     details ? '\n【当前任务细节】\n' + details : '',
@@ -549,6 +564,7 @@ export function compilePrompt(input = {}) {
     template.content.outputContract,
     CORE_SYSTEM_RULES,
     task === 'chapter' && input.intent === 'rewrite' && '整章重写时，遵守场景计划指守住场序、关键事实和章界。具体演法由你重新设计。文风模板中保护表达的要求指新稿的声音，只有作者点名的原句需要沿用。',
+    task === 'quality_review' && '检查视角人物不可能知道的事实、动作与对白已经表达后的重复解释、轮流交代信息的清单式对白，以及遮蔽行动的密集修饰。每项问题引用原文并指出所在段落或相邻句群，说明如何局部修订；只有有证据时才报告。',
     input.protectedOutputContract || PROTECTED_OUTPUT_CONTRACTS[task],
   ]).join('\n')
   const messages = [

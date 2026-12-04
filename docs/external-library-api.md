@@ -25,6 +25,8 @@ macOS 正式安装的管理脚本在 `/Applications/Novel Studio.app/Contents/Re
 
 单书 HTTP 入口是 `/v1/call`，凭据由作品菜单绑定。使用 `book.read` 和 `book.edit` 时在 input 中传 action、data，并遵循本书来源摘要和确认要求。详见书籍助手的 references/workflows.md。本机管理请求体上限为 128 MiB，单书入口为 2 MiB，更大的文件可以使用桌面文件选择流程。
 
+章节从规划起稿时，`run.start-inline` 或全库的 `agent:start-inline` 输入包含 `task:"chapter"`、`sourceMode:"plan"`、章节 ID 和 `target:{"kind":"manuscript","targetId":"章节ID"}`。此模式独立启动会话并排除本章现稿。`freshStart` 控制会话是否复用，与使用现稿的写作方式分别设置。常规整章重写传 `intent:"rewrite"`，选区改稿沿用 `task:"rewrite"`。
+
 ## 导入参考小说、送检和读回结果
 
 全库工具使用同一个 projectId 定位书籍，检测操作还需 chapterId。以下命令在应用资源目录下运行。ref.json 放 projectId，可选 analyzeWith 为 codex 或 app_model；chapter.json 放 projectId 和 chapterId。

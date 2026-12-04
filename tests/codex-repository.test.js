@@ -235,3 +235,19 @@ test('stored planning candidates are cleaned when runs are read again', () => {
   )
   database.close()
 })
+
+test('从规划起稿与 freshStart 分别控制原稿来源和会话复用', () => {
+  const { database, repository } = setup()
+  try {
+    const base = { projectId: 'project-1', chapterId: 'chapter-1', task: 'chapter', executionMode: 'codex', target: { kind: 'manuscript', targetId: 'chapter-1' } }
+    const rewrite = repository.createInlineRun({ ...base, intent: 'rewrite', freshStart: true })
+    assert.equal(rewrite.steps[0].input.intent, 'rewrite')
+    assert.notEqual(rewrite.steps[0].input.sourceMode, 'plan')
+    const planned = repository.createInlineRun({ ...base, intent: 'rewrite', sourceMode: 'plan' })
+    assert.notEqual(planned.id, rewrite.id)
+    assert.equal(planned.steps[0].input.intent, 'draft')
+    assert.equal(planned.steps[0].input.sourceMode, 'plan')
+    const again = repository.createInlineRun({ ...base, sourceMode: 'plan' })
+    assert.notEqual(again.id, planned.id)
+  } finally { database.close() }
+})

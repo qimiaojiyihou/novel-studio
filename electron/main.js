@@ -568,7 +568,7 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
   })
   const lockedPack = getAgentRunPack(run.id)
   if (lockedPack) promptContext.creativePack = { ...run.creativePack, prompt: lockedPack.prompts?.[step.task], manifest: lockedPack.manifest }
-  const intent = extra.collaborativeRepair ? 'repair' : inlineAction?.intent || (step.task === 'quality_review' ? 'analysis' : 'draft')
+  const intent = extra.collaborativeRepair ? 'repair' : inlineAction?.sourceMode === 'plan' ? 'draft' : inlineAction?.intent || (step.task === 'quality_review' ? 'analysis' : 'draft')
   const localRevision = inlineAction?.patchSource && inlineAction.modificationScope?.kind !== 'whole'
     ? { text: inlineAction.patchSource.text, scope: inlineAction.modificationScope }
     : undefined
@@ -588,6 +588,7 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
     styleText: promptContext?.style?.mergedText,
     task: step.task,
     intent,
+    sourceMode: inlineAction?.sourceMode,
     localRevision,
   })
   const codexRunSettings = {
@@ -712,6 +713,7 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
   qualityRepairInstruction, zhuqueRepair?.instruction, lengthInstruction, repairInstruction].filter(Boolean)
   const promptInput = {
     task: step.task,
+    sourceMode: extra.collaborativeRepair || inlineAction?.revision ? '' : inlineAction?.sourceMode || '',
     protectedPassages: rewriteProtectedPassages(step.task, intent, run.projectId, chapter),
     localRevision,
     sceneInstruction: inlineRevision?.instruction || inlineAction?.instruction || step.input?.instruction || '',
@@ -954,7 +956,8 @@ async function runAgentAppModel({ run, step, eventContext, extra, signal }) {
     projectId: run.projectId,
     chapterId: run.chapterId,
     modelProfileId: run.modelRoutes?.[step.task] || run.modelRoutes?.modelProfileId || '',
-    intent: extra.collaborativeRepair ? 'repair' : step.task === 'chapter' ? 'draft' : 'analysis',
+    intent: extra.collaborativeRepair ? 'repair' : inlineAction?.sourceMode === 'plan' ? 'draft' : inlineAction?.intent || (step.task === 'chapter' ? 'draft' : 'analysis'),
+    sourceMode: extra.collaborativeRepair || inlineAction?.revision ? '' : inlineAction?.sourceMode || '',
     sourceText: extra.collaborativeRepair?.original.payload.manuscript,
     repairIssues: extra.collaborativeRepair?.issues,
     planning: step.candidateType === 'foundation_bundle' ? {
@@ -1669,7 +1672,7 @@ async function runGenerationTask(event, payload = {}, { retryOfId = '', benchmar
   const defaultIntent = payload.task === 'chapter'
     ? (chapter?.manuscript?.trim() ? 'rewrite' : 'draft')
     : payload.task === 'quality_review' ? 'analysis' : 'draft'
-  const intent = allowedIntents.has(payload.intent) ? payload.intent : defaultIntent
+  const intent = payload.task === 'chapter' && payload.sourceMode === 'plan' ? 'draft' : allowedIntents.has(payload.intent) ? payload.intent : defaultIntent
   const longContext = workspace.project && !referenceAnalysis ? buildGenerationContext({
     projectId: workspace.project.id,
     chapterId: chapter?.id,
@@ -1677,6 +1680,7 @@ async function runGenerationTask(event, payload = {}, { retryOfId = '', benchmar
     styleText: promptContext?.style?.mergedText,
     task: payload.task,
     intent,
+    sourceMode: payload.sourceMode,
     creativePackVersion: frozenRun?.creativePack?.version,
     chapterStateMode: frozenRun?.modelRoutes?.chapterStateMode,
   }) : null
@@ -1728,7 +1732,7 @@ async function runGenerationTask(event, payload = {}, { retryOfId = '', benchmar
     cursorOffset,
     manuscriptPrefix: intent === 'continue' ? manuscript.slice(0, cursorOffset) : '',
     manuscriptSuffix: intent === 'continue' ? manuscript.slice(cursorOffset) : '',
-    sourceText: zhuqueRepair ? manuscript : payload.sourceText || (intent === 'rewrite' || intent === 'repair' ? manuscript : ''),
+    sourceText: payload.sourceMode === 'plan' && payload.task === 'chapter' ? '' : zhuqueRepair ? manuscript : payload.sourceText || (intent === 'rewrite' || intent === 'repair' ? manuscript : ''),
     project: effectiveProject,
     chapter,
     planningCenter,
@@ -1819,6 +1823,7 @@ function qualityPreflight(payload = {}) {
     planningCenter: loadPlanningCenter(workspace.project.id),
     knowledgeCenter: loadKnowledgeCenter(workspace.project.id),
     intent: payload.intent || (chapter.manuscript?.trim() ? 'rewrite' : 'draft'),
+    sourceMode: payload.sourceMode,
     cursorOffset: payload.cursorOffset,
   })
   const settings = effectiveModelSettings(workspace.project, loadModelSettings())

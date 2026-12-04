@@ -374,7 +374,7 @@ export function createCodexRepository(database, {
     const pack = parseJson(binding.content_json)
     if (!pack.manifest?.tasks?.includes(action.task)) throw new Error(`Creative Pack 未声明任务 ${action.task}`)
 
-    const exactExisting = input.freshStart ? null : activeRows.find((row) => {
+    const exactExisting = input.freshStart || action.sourceMode === 'plan' ? null : activeRows.find((row) => {
       const prior = parseJson(row.input_json)
       return prior.targetKey === action.targetKey
         && (row.execution_mode === action.requestedExecutionMode || row.status !== 'completed')
@@ -388,7 +388,7 @@ export function createCodexRepository(database, {
       }
     }
 
-    const existing = input.freshStart || !action.conversationScope.reusable ? null : activeRows.find((row) => {
+    const existing = input.freshStart || action.sourceMode === 'plan' || !action.conversationScope.reusable ? null : activeRows.find((row) => {
       if (row.execution_mode !== action.requestedExecutionMode) return false
       const prior = parseJson(row.input_json)
       if (!prior.conversationScope?.reusable || prior.conversationScope.key !== action.conversationScope.key) return false

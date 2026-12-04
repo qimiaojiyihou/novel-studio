@@ -171,7 +171,8 @@ export function normalizeInlineCreativeAction(input = {}) {
   return {
     schemaVersion: INLINE_ACTION_SCHEMA_VERSION,
     task,
-    intent: cleanText(input.intent, 40) || ({ chapter: 'draft', rewrite: 'rewrite', quality_review: 'analysis', continuity_audit: 'analysis', chapter_state_extract: 'analysis' }[task] || 'draft'),
+    sourceMode: task === 'chapter' && kind === 'manuscript' && input.sourceMode === 'plan' ? 'plan' : '',
+    intent: task === 'chapter' && kind === 'manuscript' && input.sourceMode === 'plan' ? 'draft' : cleanText(input.intent, 40) || ({ chapter: 'draft', rewrite: 'rewrite', quality_review: 'analysis', continuity_audit: 'analysis', chapter_state_extract: 'analysis' }[task] || 'draft'),
     target,
     targetKey: inlineTargetKey(target),
     conversationScope: inlineConversationReuseScope({ ...input, target }),

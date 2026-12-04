@@ -233,6 +233,15 @@ export function createCodexProjectMirror({
   const directories = ['project', 'chapter', 'candidates', 'creative-pack', '.codex/skills/novel-studio-creator']
   directories.forEach((directory) => fs.mkdirSync(path.join(root, directory), { recursive: true, mode: 0o700 }))
   const chapter = workspace.chapters?.find((item) => item.id === agentRun.chapterId) || workspace.chapters?.[0] || null
+  const currentStep = agentRun.steps?.find(step => step.id === agentRun.currentStepId)
+    || agentRun.steps?.find(step => step.status === 'running')
+    || agentRun.steps?.find(step => !['completed', 'confirmed', 'skipped', 'cancelled'].includes(step.status))
+    || agentRun.steps?.at(-1)
+  const planDraft = currentStep?.task === 'chapter' && currentStep?.input?.sourceMode === 'plan'
+  const mirrorKnowledge = planDraft ? {
+    items: [], continuityChecks: [],
+    stateSnapshots: (knowledgeCenter.stateSnapshots || []).filter(item => item.chapterNo > 0 && item.chapterNo < Number(chapter?.chapter_no || 0)),
+  } : knowledgeCenter
   const source = sanitizeMirrorValue({
     schemaVersion: 1,
     project: workspace.project,
@@ -260,10 +269,6 @@ export function createCodexProjectMirror({
     allowedRoots: ['project', 'chapter', 'candidates', 'creative-pack', '.codex/skills/novel-studio-creator'],
   }
   atomicWrite(path.join(root, '.nscollab.json'), jsonText(collaboration))
-  const currentStep = agentRun.steps?.find(step => step.id === agentRun.currentStepId)
-    || agentRun.steps?.find(step => step.status === 'running')
-    || agentRun.steps?.find(step => !['completed', 'confirmed', 'skipped', 'cancelled'].includes(step.status))
-    || agentRun.steps?.at(-1)
   atomicWrite(path.join(root, 'project', 'foundation.md'), projectFoundationMarkdown(source.project, source.planning,
     { ...currentStep?.input, task: currentStep?.task, chapter }))
   atomicWrite(path.join(root, 'project', 'characters.json'), jsonText(source.planning?.characters || []))
@@ -272,15 +277,15 @@ export function createCodexProjectMirror({
     elements: source.planning?.worldElements || [],
   }))
   atomicWrite(path.join(root, 'project', 'outline.md'), outlineMarkdown(source.planning))
-  atomicWrite(path.join(root, 'project', 'knowledge.json'), jsonText(source.knowledge?.items || []))
+  atomicWrite(path.join(root, 'project', 'knowledge.json'), jsonText(mirrorKnowledge?.items || []))
   atomicWrite(path.join(root, 'project', 'continuity.json'), jsonText({
-    checks: source.knowledge?.continuityChecks || [],
-    snapshots: source.knowledge?.stateSnapshots || [],
+    checks: mirrorKnowledge?.continuityChecks || [],
+    snapshots: mirrorKnowledge?.stateSnapshots || [],
   }))
   atomicWrite(path.join(root, 'chapter', 'card.json'), jsonText(chapter?.card || {}))
   atomicWrite(path.join(root, 'chapter', 'scenes.json'), jsonText(chapter?.scenePlan || {}))
-  atomicWrite(path.join(root, 'chapter', 'manuscript.md'), `${manuscriptText(chapter)}\n`)
-  atomicWrite(path.join(root, 'chapter', 'state.json'), jsonText(source.knowledge?.stateSnapshots?.[0] || {}))
+  atomicWrite(path.join(root, 'chapter', 'manuscript.md'), planDraft ? '' : `${manuscriptText(chapter)}\n`)
+  atomicWrite(path.join(root, 'chapter', 'state.json'), jsonText(mirrorKnowledge?.stateSnapshots?.[0] || {}))
   atomicWrite(path.join(root, 'creative-pack', 'pack.nspack.json'), jsonText(creativePack || {}))
 
   if (skillSourceDirectory && fs.existsSync(skillSourceDirectory)) {
@@ -292,7 +297,7 @@ export function createCodexProjectMirror({
   }
   return {
     root,
-    workspaceRoot: bookWorkspace.root,
+    workspaceRoot: planDraft ? root : bookWorkspace.root,
     workspaceDescriptor: bookWorkspace.descriptor,
     sourceDigest,
     collaboration,
