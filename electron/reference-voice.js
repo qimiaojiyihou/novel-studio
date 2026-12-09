@@ -1,5 +1,5 @@
 import { normalizeScenePlan } from './creative-quality.js'
-import { hasDeflectedExchange, sceneUnits } from './reference-dialogue.js'
+import { isUnmatchedAutoBanter, hasDeflectedExchange, sceneUnits } from './reference-dialogue.js'
 import { opposedOutcomeGoals, opposedSigningActions } from './reference-outcomes.js'
 
 // The labels also appear in the scene picker. Match expression, not setting or genre.
@@ -185,8 +185,12 @@ export function voiceLibrary(db, projectId, chapterNo) {
     WHERE project_id=? AND enabled=1 AND selected_excerpts_json<>'[]' ORDER BY priority DESC,created_at,id`).all(projectId)
   const samples = books.flatMap(book => JSON.parse(book.selected_excerpts_json)
     .filter(s => s.use === '底色' || Object.hasOwn(voicePurposes, s.use))
-    .map(s => ({ main: book.content_digest === row.mainBook, title: book.title, focus: book.focus,
-      label: s.label, use: s.use, primary: Boolean(s.primary), text: s.text })))
+    .map(s => ({
+      main: book.content_digest === row.mainBook, title: book.title, focus: book.focus,
+      label: s.label, use: s.use, primary: Boolean(s.primary), text: s.text,
+      ...(s.confirmed ? { confirmed: true } : {}),
+      ...(s.manual ? { manual: true } : {}),
+    })))
   if (!samples.some(sample => sample.main && sample.use === '底色')) return null
   const previous = chapterNo > 1 && db.prepare('SELECT substr(manuscript,-320) AS ending FROM chapters WHERE project_id=? AND chapter_no=?').get(projectId, chapterNo - 1)
   return { samples, purpose: preferences.voicePurpose || 'auto', previousEnding: previous?.ending || '' }
@@ -204,6 +208,7 @@ function bestSample(candidates, use, evidence) {
   let best, bestScore = -1
   for (const sample of candidates) {
     if (sample.use !== use) continue
+    if (isUnmatchedAutoBanter(sample)) continue
     const score = cues.filter(cue => cue.test(sample.text) || cue.test(sample.label || '')).length
     if (score > bestScore) { best = sample; bestScore = score }
   }

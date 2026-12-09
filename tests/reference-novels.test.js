@@ -699,3 +699,59 @@ test('chapter and selection presets use current context without changing scene s
   assert.match(rewrite.messages[1].content, /保留原有事实、信息揭示顺序/)
   assert.match(rewrite.messages[1].content, /当前作品《水巷》 · 夜渡/)
 })
+
+test('confirmed and manual excerpt flags survive save, repository reload and writing voice selection', async t => {
+  const { voiceLibrary, selectSceneSample, selectVoiceSamples } = await import('../electron/reference-voice.js')
+  const { db, repo } = fixture(t)
+  const baseText = '雨停以后，铁皮屋檐还在滴水，他把钥匙放回柜台。'
+  const banterText = '屏幕里弹出聊天记录。他拿起手机，看见两行消息：\n“你哪天没偷懒？”\n“少贫了，快干活。”'
+  const content = `${baseText}\n\n${banterText}\n\n` + '日常过场段落。'.repeat(20)
+  const r = repo()
+  const imported = r.importBooks('a', [{
+    title: '确认测试书',
+    filename: 'confirm.txt',
+    text: content,
+    excerpts: [
+      { label: '底色选段', use: '底色', primary: true, text: baseText },
+      { label: '自动选段 · 聊天记录', use: '轻松打趣', text: banterText },
+    ],
+  }])
+  const book = imported.books[0]
+  const scene = { title: '熟人碰面', goal: '彼此拌嘴打趣' }
+
+  // 1. 未确认的自动选段在写作筛选时会被跳过
+  assert.equal(selectSceneSample(voiceLibrary(db, 'a', 1), {}, scene), null)
+
+  // 2. 标记 confirmed: true 保存并重新从数据库加载，确认标记不丢失且写作筛选正常命中
+  const savedConfirmed = r.updateBook({
+    projectId: 'a',
+    ...book,
+    enabled: true,
+    excerpts: [
+      { label: '底色选段', use: '底色', primary: true, text: baseText },
+      { label: '自动选段 · 聊天记录', use: '轻松打趣', text: banterText, confirmed: true },
+    ],
+  })
+  const reloadedConfirmed = repo().state('a').books[0]
+  assert.equal(reloadedConfirmed.excerpts[1].confirmed, true)
+  const libConfirmed = voiceLibrary(db, 'a', 1)
+  assert.equal(libConfirmed.samples.find(s => s.use === '轻松打趣')?.confirmed, true)
+  assert.equal(selectSceneSample(libConfirmed, {}, scene)?.text, banterText)
+  assert.ok(selectVoiceSamples(libConfirmed, { task: 'chapter', instruction: '两人互相调侃拌嘴' }).some(s => s.text === banterText))
+
+  // 3. 标记 manual: true 保存并重新加载，同样持久化并在写作筛选中保留
+  r.updateBook({
+    projectId: 'a',
+    ...savedConfirmed.books[0],
+    enabled: true,
+    excerpts: [
+      { label: '底色选段', use: '底色', primary: true, text: baseText },
+      { label: '自动选段 · 聊天记录', use: '轻松打趣', text: banterText, manual: true },
+    ],
+  })
+  const reloadedManual = repo().state('a').books[0]
+  assert.equal(reloadedManual.excerpts[1].manual, true)
+  const libManual = voiceLibrary(db, 'a', 1)
+  assert.equal(libManual.samples.find(s => s.use === '轻松打趣')?.manual, true)
+  assert.equal(selectSceneSample(libManual, {}, scene)?.text, banterText)
+})

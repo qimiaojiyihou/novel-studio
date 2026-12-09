@@ -50,3 +50,56 @@ test('keeps refusal and follow-up together and rejects routine questions or a sc
     '“昨晚谁值班？”\n“无可奉告。”\n***\n“那你怎么不签字？”',
     '“昨晚谁值班？”\n“无可奉告。”\n第二章 签收\n“那你怎么不签字？”']) assert.equal(sample(unrelated), undefined)
 })
+
+test('automatic banter requires a connected reply, preserves natural banter pairs, and excludes screen/media quotes', async () => {
+  const { selectSceneSample } = await import('../electron/reference-voice.js')
+  const { banterExchange, isUnmatchedAutoBanter } = await import('../electron/reference-dialogue.js')
+  const narration = '经理说：“石牛和石鼓都有了，还能跑得脱吗？”然而历史爱开玩笑，坑边有人喊出“喜讯”，最后只有三筐铜钱。'
+  const exchange = '小杨打趣道：“你的豆芽是不是又要按根算钱？”\n“豆芽免费，数钱你来。”'
+  const naturalPair = '“你今天又来蹭饭？”\n“谁叫你做得好吃。”'
+  const shortNoPunctPair = '“又来蹭饭？”\n“少贫”'
+  const afterTvLiveBanter = '周叔看完电视走进厨房，拿起锅铲。\n“又来蹭饭？”\n“谁叫你做得好吃。”'
+  const screenQuotes = '手机屏幕上弹出两条台词：“你哪天没偷懒？”\n“少贫了，快干活。”'
+  const multiSentenceScreen = '他低头点开手机屏幕，里头正在播一段老剧。\n“你哪天没偷懒？”\n“少贫了，快干活。”'
+  const pickupPhoneMessages = '屏幕里弹出聊天记录。他拿起手机，看见两行消息：\n“你哪天没偷懒？”\n“少贫了，快干活。”'
+  const pickupPhoneEllipsis = '屏幕里弹出聊天记录。他拿起手机，看见两行消息……\n“你哪天没偷懒？”\n“少贫了，快干活。”'
+  const soloMimic = '他清了清嗓子，捏着嗓子模仿大妈打趣道：“你的豆芽是不是又要按根算钱？”\n接着又换回自己的腔调答：“豆芽免费，数钱你来。”'
+  const pickBanter = scene => {
+    const full = opening + '\n' + scene
+    return selectImportExcerpts(full, indexReferenceChapters(full)).find(s => s.use === '轻松打趣')
+  }
+  assert.equal(pickBanter(narration), undefined)
+  assert.equal(pickBanter(exchange.replace('\n', '\n次日清晨，\n')), undefined)
+  assert.equal(banterExchange(screenQuotes), '')
+  assert.equal(banterExchange(multiSentenceScreen), '')
+  assert.equal(banterExchange(pickupPhoneMessages), '')
+  assert.equal(banterExchange(pickupPhoneEllipsis), '')
+  assert.equal(banterExchange(soloMimic), '')
+  assert.equal(pickBanter(screenQuotes), undefined)
+  assert.equal(pickBanter(multiSentenceScreen), undefined)
+  assert.equal(pickBanter(pickupPhoneMessages), undefined)
+  assert.equal(pickBanter(pickupPhoneEllipsis), undefined)
+  assert.equal(pickBanter(soloMimic), undefined)
+  assert.ok(pickBanter(exchange)?.text.includes('豆芽免费'))
+
+  const scene = { title: '熟人碰面', goal: '彼此拌嘴打趣' }
+  const stale = { label: '自动选段 · 宝藏', text: narration, use: '轻松打趣' }
+  const naturalSample = { label: '自动选段 · 晚饭', text: naturalPair, use: '轻松打趣' }
+  const shortNoPunctSample = { label: '自动选段 · 蹭饭', text: shortNoPunctPair, use: '轻松打趣' }
+  const afterTvSample = { label: '自动选段 · 厨房', text: afterTvLiveBanter, use: '轻松打趣' }
+  const pickupPhoneSample = { label: '自动选段 · 聊天记录', text: pickupPhoneMessages, use: '轻松打趣' }
+  const authorConfirmedSample = { label: '手选 · 聊天', text: pickupPhoneMessages, use: '轻松打趣' }
+  assert.equal(isUnmatchedAutoBanter(stale), true)
+  assert.equal(isUnmatchedAutoBanter(naturalSample), false)
+  assert.equal(isUnmatchedAutoBanter(shortNoPunctSample), false)
+  assert.equal(isUnmatchedAutoBanter(afterTvSample), false)
+  assert.equal(isUnmatchedAutoBanter(pickupPhoneSample), true)
+  assert.equal(isUnmatchedAutoBanter(authorConfirmedSample), false)
+  assert.equal(selectSceneSample({ samples: [stale] }, {}, scene), null)
+  assert.equal(selectSceneSample({ samples: [pickupPhoneSample] }, {}, scene), null)
+  assert.equal(selectSceneSample({ samples: [authorConfirmedSample] }, {}, scene)?.text, pickupPhoneMessages)
+  assert.equal(selectSceneSample({ samples: [naturalSample] }, {}, scene)?.text, naturalPair)
+  assert.equal(selectSceneSample({ samples: [shortNoPunctSample] }, {}, scene)?.text, shortNoPunctPair)
+  assert.equal(selectSceneSample({ samples: [afterTvSample] }, {}, scene)?.text, afterTvLiveBanter)
+  assert.equal(selectSceneSample({ samples: [stale, pickBanter(exchange)] }, {}, scene)?.text, pickBanter(exchange).text)
+})

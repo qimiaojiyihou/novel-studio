@@ -26,12 +26,22 @@ test('TXT report exports saved metrics and every complete segment without reques
   assert.match(prepared.content,/书名：《测试》\/短篇/);assert.match(prepared.content,/第11章 夜路/)
   assert.match(prepared.content,/整体风险比例：0\.0%/);assert.match(prepared.content,/整体风险置信度：82\.0%/)
   assert.match(prepared.content,/本次计费 Token：0/);assert.match(prepared.content,/3 段/)
+  assert.match(prepared.content, /合并段落：未记录/)
   assert.ok(prepared.content.includes('  第一行\n\n第二行。'));assert.match(prepared.content,/未标注 · 置信度 未返回/)
   assert.ok(prepared.content.indexOf('第一行')<prepared.content.indexOf('人类片段。'))
   assert.doesNotMatch(prepared.fileName,/[<>:"/\\|?*\u0000-\u001F]/);assert.ok(prepared.fileName.endsWith('.txt'))
   assert.equal(prepared.fileName,'《测试》-短篇-第11章.txt')
   assert.doesNotMatch(prepared.content,/must-not-export|Authorization/)
   assert.equal(f.database.prepare('SELECT COUNT(*) AS n FROM zhuque_chapter_detections').get().n,1)
+})
+
+test('新检测的 TXT 和 JSON 报告保留合并段落设置', t => {
+  const f = fixture(t)
+  const getResult = target => ({ ...f.getResult(target), paragraphsMerged: true })
+  const text = prepareZhuqueExport(f.database, getResult, { ...f.target, format: 'txt' })
+  const json = prepareZhuqueExport(f.database, getResult, { ...f.target, format: 'json' })
+  assert.match(text.content, /合并段落：是/)
+  assert.equal(JSON.parse(json.content).paragraphsMerged, true)
 })
 
 test('JSON is structured and lossless for numeric values, labels, original segment order/text and detection identity', t => {

@@ -24,6 +24,7 @@ export function prepareZhuqueExport(database, getResult, input = {}, { now = () 
     exportedAt: now(), checkedAt: result.checkedAt, manuscriptDigest: result.manuscriptDigest,
     stale: Boolean(result.stale),
     status: result.stale ? '旧稿结果：当前正文在检测后已修改' : '与当前已保存正文一致',
+    paragraphsMerged: result.paragraphsMerged ?? null,
     ratioConfidence: result.ratioConfidence ?? null, softmaxConfidence: result.softmaxConfidence ?? null,
     labelsRatio: { human: result.labelsRatio?.human ?? null, ai: result.labelsRatio?.ai ?? null, suspected: result.labelsRatio?.suspected ?? null },
     billedTokens: result.billedTokens ?? null,
@@ -35,7 +36,8 @@ export function prepareZhuqueExport(database, getResult, input = {}, { now = () 
   const content = format === 'json' ? `${JSON.stringify(report, null, 2)}\n` : [
     '朱雀 AI 检测报告', `书名：${report.project.title}`, `章节：${chapterName}`,
     `检测时间：${report.checkedAt}`, `导出时间：${report.exportedAt}`, `结果状态：${report.status}`,
-    `送检稿 SHA-256：${report.manuscriptDigest}`, '',
+    `送检稿 SHA-256：${report.manuscriptDigest}`,
+    `合并段落：${report.paragraphsMerged === null ? '未记录' : report.paragraphsMerged ? '是' : '否'}`, '',
     '整体指标', `整体风险比例：${percent(report.ratioConfidence)}`, `整体风险置信度：${percent(report.softmaxConfidence)}`,
     `人类片段占比：${percent(report.labelsRatio.human)}`, `AI 片段占比：${percent(report.labelsRatio.ai)}`,
     `疑似 AI 片段占比：${percent(report.labelsRatio.suspected)}`, `本次计费 Token：${report.billedTokens ?? '未返回'}`,

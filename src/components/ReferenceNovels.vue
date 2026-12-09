@@ -22,7 +22,7 @@
           <label><span class="reference-label">书名</span><input v-model="book.title" :disabled="busy" maxlength="200" /></label>
           <label><span class="reference-label">想参考什么</span><textarea v-model="book.focus" :disabled="busy" rows="2" maxlength="500" placeholder="例如：对白自然，关键场面写细，赶路和重复流程简略带过。" /></label>
           <div class="reference-book-options"><label><span class="reference-label">参考优先级</span><select v-model.number="book.priority" :disabled="busy"><option :value="2">主参考</option><option :value="1">同等参考</option><option :value="0">辅助参考</option></select></label><label><span class="reference-label">选样方式</span><select v-model="book.sample_mode" :disabled="busy"><option value="auto">自动抽样</option><option value="scenes">所选完整场景</option></select></label></div>
-          <details class="reference-chosen-scenes"><summary>查看与调整选段（{{ book.excerpts.length }}）</summary><div v-for="(scene, index) in book.excerpts" :key="index"><label v-if="scene.use === '底色'" class="reference-check"><input type="radio" :name="'primary-' + book.id" :checked="scene.primary" :disabled="busy" @change="book.excerpts.forEach(s => s.primary = s === scene)" />固定底色</label><details><summary>{{ scene.label }} · {{ scene.text.length.toLocaleString() }} 字符</summary><p class="reference-excerpt-text">{{ scene.text }}</p></details><select :value="scene.use || '仅分析'" aria-label="选段用途" :disabled="busy" @change="scene.use = $event.target.value"><option>仅分析</option><option :disabled="scene.text.length > 600">底色</option><option v-for="purpose in purposes" :key="purpose" :disabled="scene.text.length > 600">{{ purpose }}</option></select><button type="button" :disabled="busy" @click="book.excerpts.splice(index, 1)">移除样本</button></div><button type="button" :disabled="busy" @click="fillExcerpts(book)">按用途自动补选</button><button type="button" :disabled="busy || book.excerpts.length >= 27" @click="pickerBookId = book.id">从章节选择场景</button></details>
+          <details class="reference-chosen-scenes"><summary>查看与调整选段（{{ book.excerpts.length }}）</summary><div v-for="(scene, index) in book.excerpts" :key="index"><label v-if="scene.use === '底色'" class="reference-check"><input type="radio" :name="'primary-' + book.id" :checked="scene.primary" :disabled="busy" @change="book.excerpts.forEach(s => s.primary = s === scene)" />固定底色</label><details><summary>{{ scene.label }} · {{ scene.text.length.toLocaleString() }} 字符<template v-if="scene.confirmed || scene.manual"> · 已确认</template><template v-else-if="isUnmatchedAutoBanter(scene)"> · 待核对</template></summary><p class="reference-excerpt-text">{{ scene.text }}</p></details><select :value="scene.use || '仅分析'" aria-label="选段用途" :disabled="busy" @change="scene.use = $event.target.value"><option>仅分析</option><option :disabled="scene.text.length > 600">底色</option><option v-for="purpose in purposes" :key="purpose" :disabled="scene.text.length > 600">{{ purpose }}</option></select><button v-if="isUnmatchedAutoBanter(scene)" type="button" :disabled="busy" @click="confirmExcerpt(scene)">确认保留</button><button type="button" :disabled="busy" @click="book.excerpts.splice(index, 1)">移除样本</button></div><button type="button" :disabled="busy" @click="fillExcerpts(book)">按用途自动补选</button><button type="button" :disabled="busy || book.excerpts.length >= 27" @click="pickerBookId = book.id">从章节选择场景</button></details>
           <footer><button type="button" :disabled="busy || !bookChanged(book)" @click="saveBook(book)">保存参考重点</button><button class="reference-subtle" type="button" :disabled="busy" @click="removeBook(book)">移除</button></footer>
         </article>
       </div>
@@ -89,6 +89,7 @@ import { useCreativeAgent } from '../composables/useCreativeAgent.js'
 import { draftDigest, projectExecutionMode } from '../utils/inline-creative.js'
 import CreativeExecutionControl from './CreativeExecutionControl.vue'
 import { voicePurposes } from '../../electron/reference-voice.js'
+import { isUnmatchedAutoBanter } from '../../electron/reference-dialogue.js'
 import ReferenceComparison from './ReferenceComparison.vue'
 import ReferenceScenePicker from './ReferenceScenePicker.vue'
 const purposes = Object.keys(voicePurposes)
@@ -195,11 +196,18 @@ async function runImportAnalysis(resume) {
 async function fillExcerpts(book) {
   const samples = await operation(projectId => appService.browseReferenceNovel({ projectId, bookId: book.id, autoSelect: true }))
   if (!samples) return
+  const suspectCount = book.excerpts.filter(isUnmatchedAutoBanter).length
   const existing = book.excerpts.filter(s => s.use && s.use !== '仅分析')
   const additions = samples.filter(sample => !existing.some(s => s.use === sample.use || s.text === sample.text))
     .slice(0, Math.max(0, 24 - existing.length))
   book.excerpts.push(...additions)
-  notice.value = additions.length ? `已补选 ${additions.length} 段，保存参考重点后生效。` : '没有找到适合补充的新用途选段。'
+  if (suspectCount) {
+    notice.value = additions.length
+      ? `已补选 ${additions.length} 段（另检测到 ${suspectCount} 段疑似非对话打趣选段，已保留供你核对）。保存参考重点后生效。`
+      : `检测到 ${suspectCount} 段疑似非对话打趣选段，已保留供你核对；未发现可补充的新用途选段。`
+  } else {
+    notice.value = additions.length ? `已补选 ${additions.length} 段，保存参考重点后生效。` : '没有找到适合补充的新用途选段。'
+  }
 }
 async function saveBook(book) {
   const value = await operation(projectId => appService.updateReferenceNovel({ projectId, ...book, excerpts: book.excerpts.map(sample => ({ ...sample })) }))
@@ -210,12 +218,16 @@ async function removeBook(book) {
   const value = await operation(projectId => appService.deleteReferenceNovel({ projectId, id: book.id }))
   if (value) { accept(value, { replaceGuide: false }); samplePacket.value = null }
 }
+function confirmExcerpt(scene) {
+  scene.confirmed = true
+  notice.value = '已标记该选段为确认保留，点击“保存参考重点”后生效。'
+}
 function addScene(sample) {
   if (!pickerBook.value) return
   const writing = Boolean(sample.use && sample.use !== '仅分析')
   const count = pickerBook.value.excerpts.filter(s => Boolean(s.use && s.use !== '仅分析') === writing).length
   if (count >= (writing ? 24 : 3)) { error.value = writing ? '写作样本最多24个' : '分析场景最多3个'; return }
-  pickerBook.value.excerpts.push(sample); pickerBookId.value = ''; notice.value = '场景已加入，保存参考重点后参与分析'
+  pickerBook.value.excerpts.push({ ...sample, manual: true }); pickerBookId.value = ''; notice.value = '场景已加入，保存参考重点后参与分析'
 }
 async function saveSettings() {
   const value = await operation(projectId => appService.saveReferenceSettings({ projectId, voiceBook: voiceBook.value, voicePurpose: voicePurpose.value, preference: preference.value, conflictPolicy: conflictPolicy.value, revision: state.value.guide?.settings_revision || 0 }))

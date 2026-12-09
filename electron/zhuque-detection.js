@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 
 export const ZHUQUE_ENDPOINT = 'https://ai-gateway.edgeone.link/v1/providers/zhuque-text/classify'
+const MERGE_PARAGRAPHS = true
 
 export function manuscriptDigest(text) {
   return createHash('sha256').update(String(text ?? '')).digest('hex')
@@ -139,12 +140,12 @@ export function createZhuqueDetectionService(database, {
         const response = await fetchImpl(ZHUQUE_ENDPOINT, {
           method: 'POST',
           headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: current.manuscript, is_merge: false }),
+          body: JSON.stringify({ text: current.manuscript, is_merge: MERGE_PARAGRAPHS }),
           signal: controller.signal,
         })
         const body = await response.json().catch(() => null)
         if (!response.ok) throw new Error(body?.msg || `朱雀接口请求失败（HTTP ${response.status}）`)
-        const result = normalizeResult(body)
+        const result = { ...normalizeResult(body), paragraphsMerged: MERGE_PARAGRAPHS }
         // A deleted chapter must not be resurrected by a late network response.
         chapter(projectId, chapterId)
         const checkedAt = now()
