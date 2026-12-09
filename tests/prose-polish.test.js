@@ -593,3 +593,94 @@ test('长篇低分稿自动切换无 Schema 纯文本整章精修，并拦截等
   assert.ok(camEval.metrics.common100Ratio < 0.40)
   assert.ok(camEval.metrics.hardVerbPer1k >= 14)
 })
+
+test('拦截把对手戏压成间接引语转述梗概与三句式豆腐块的伪口语稿，并支持局部拆回多行现场直接对白同时保护合格对话初稿不被整章抹平', async () => {
+  // 复刻第 1 章实测翻车形态：0 表面网文禁用词，但把双人交锋压成“解释说自己/摇头说/问老人/如实告诉对方/只说不用”+ 三句式动机尾句
+  const synopsisBlocks = [
+    '林昼把二十块钱的复诊挂号单放在桌上时，天已经黑了。他本来是冲着住院观察来的，要是医院肯免费收他住几天，还能省下几晚的水电费。可对面穿白大褂的老主任只翻两页病历，头也没抬就开了口。',
+    '“模考压力太大了吧？”',
+    '林昼把到嘴边的话咽了回去。穿这一身校服坐进心理科，十个大夫里有九个都先往考前焦虑上头靠。他解释说自己稳在倒数第一，今天来是因为对血腥和闹鬼彻底没反应了。',
+    '林昼说自己也怕误判，前天半夜两点专门去西郊的废屠宰场试了一回。他一个人坐着拿手机放了一部鬼片，屋里又黑又冷，可他从头看到尾一点波澜都没有。他周末都在废品站拆电器，盯着片里倒挂的女鬼，光琢磨它的受力问题了。',
+    '老主任听见这话，把身子往前挪了挪，重新拿起病历。他没再提考前焦虑的事，看着林昼问，那他是不是真碰上危险也不知道躲了。林昼摇头说那倒不至于，只是对闹鬼生不出怕来。',
+    '老主任在电脑上敲了几下，说留院观察一天按三百算，押金两千。林昼听见这个数立马把念头收了回去，住一星期简直是要他的命。他赶紧改口说自己吃睡都香，开点便宜药就行。',
+    '老主任点了打印，给那张《心理科建议观察单》盖了一个红章推过来。林昼道了声谢，把观察单叠好放进校服内袋里，免得弄丢了白花这二十块钱。他拿着药单站起身，拉开门往药房去了。',
+    '老人穿着一件灰布旧褂，脚边放着一只铁皮工具箱。林昼停下步子，打量了对方一眼。医院门口常有推销法器的，他可没打算再挨一回宰。',
+    '林昼低头看了一眼自己的右手腕，袖口底下什么也没有。他抬头看着老人，这多半就是搭讪的由头，先把人唬住，好往外推高价货。他往后退了半步，问老人到底想说什么。',
+    '林昼听着倒有点意外，骗钱的很少专盯着手腕说事。反正去那地方也没什么不能说的，他如实告诉对方，前天夜里自己去过一趟废屠宰场。老人点了一下头，从箱里摸出一个做得很粗糙的铜扣递过来。',
+    '“大爷，这东西你打算卖多少钱啊？”',
+    '老人摇了摇头，说这铜扣不要钱，是白送给他的。林昼听见这话没有马上伸手，旧货街上这种套路他见得多了。他又问了一遍，是不是真的一分钱都不要，老人只说不用。',
+    '夜里十一点半，林昼把三十八块五买的安神口服液喝完了。喝下去一点困意也没有，他觉得这钱花得实在有点亏。他拿着家门钥匙走到玄关，早上老要找。',
+    '他把兜里那个生了锈的铜扣拿了出来。背面那块底片很平，拿来当挂钩正合适，还能省下买粘钩的钱。林昼剪了两截透明胶带把铜扣贴在门内侧，再把钥匙挂了上去。',
+  ].join('\n\n')
+
+  const synFp = analyzeProseFingerprints(synopsisBlocks)
+  const synEval = estimateHumanAuthorship(synopsisBlocks, { fingerprintReport: synFp })
+  assert.equal(synEval.passed, false)
+  assert.ok(synEval.humanRatio < 0.2, `expected synopsis draft <0.20 humanRatio, got ${synEval.humanRatio}`)
+  assert.ok(synFp.metrics.indirectSynopsisCount >= 7)
+  assert.ok(synFp.metrics.threeSentNarrRatio >= 0.6)
+  assert.ok(synFp.hotspots.some(h => h.kind === 'indirect-speech-synopsis'))
+  assert.ok(synFp.hotspots.some(h => h.kind === 'essay-motive-explanation'))
+
+  // 严重转述梗概稿（indirectSynopsisCount >= 4）首轮触发全章重塑并明确要求把间接转述拆回直接引号对白
+  const wholeMsgs = proseCutMessages({ manuscript: synopsisBlocks, fingerprintReport: synFp, authorshipReport: synEval })
+  assert.match(wholeMsgs[0].content, /全章真人语感重塑模式/)
+  assert.match(wholeMsgs[0].content, /全部拆回带引号/)
+
+  // 对话鲜活、粘合度合格但局部有 1 处转述梗概 + 1 处套话的中高分稿（0.45 <= humanRatio < 0.80），严禁触发整章抹平，仅走局部 deaiRewrites 且支持单段拆成 <=6 段直接对白
+  const compressedPara = '老人摇了摇头，说这铜扣不要钱，是白送给他的。林昼没有马上伸手，旧货街套路他见多了。他又问了一遍，是不是真的一分钱都不要，老人只说不用。'
+  const clichePara = '下一秒，诊室里陷入了死一般的寂静，老主任手里的笔一僵，眼底闪过一丝诧异。'
+  const livelyGoodDraft = [
+    '林昼把二十块钱的挂号单按在桌上，本来还盘算着要是能免费住院观察两天，好歹能省下家里几晚的水电费。',
+    '“刚满十八，念高三，模考压力大吧？”老主任头也没抬。',
+    '“大夫，我常年稳在倒数第一，从来没为分数发过愁。”林昼把校服袖口往下拉了拉，“我是看血腥和鬼片彻底没反应了。”',
+    '“前夜我去废屠宰场看吊死鬼倒挂那段，光在那儿算顶上两颗膨胀螺丝够不够吃力了。”他顿了顿，“您看我这毛病，能不能免费留院查查？”',
+    '“一天三百，押金两千，三餐另算。”',
+    '林昼把刚伸出去的手缩了回来：“那我不占床位了，您给开盒便宜药就行。”',
+    '他在药房付了三十八块五拎着安神口服液往外头走，刚拐进后门走廊，就被长椅上提铁皮箱的老头叫住了。',
+    '“大爷，这铜扣你打算卖多少钱啊？”',
+    compressedPara,
+    clichePara,
+    '夜里十一点半，林昼喝完那盒口服液，拿着家门钥匙走到玄关。门边一直缺个挂钥匙的地方，平时随手搁在鞋柜上头，早上出门老要翻半天。他摸出兜里那个生锈铜扣比了比，底座挺平，便剪了两截透明胶带贴在防盗门内侧猫眼正下方，把那串钥匙挂了上去。',
+    '“挂一串钥匙倒还挺稳当的。”',
+    '他回客厅把灯关了，顺手凑近猫眼往外头看了一眼。旧楼道里的声控灯早坏了，往常借着楼梯窗户透进来的那点路灯光，好歹能看出对面防盗门和铁扶手的轮廓，可这会儿近处直接被一片黑给挡死了。',
+  ].join('\n\n')
+
+  const livelyFp = analyzeProseFingerprints(livelyGoodDraft)
+  const livelyEval = estimateHumanAuthorship(livelyGoodDraft, { fingerprintReport: livelyFp })
+  assert.ok(livelyFp.metrics.chars >= 450)
+  assert.ok(livelyEval.humanRatio >= 0.42 && livelyEval.humanRatio < 0.8, `expected 0.42..0.79, got ${livelyEval.humanRatio}`)
+
+  const unpackedDialogue = [
+    '老头摆了摆手：“不要钱，白送你的。”',
+    '林昼没马上接，旧货街先说结缘再收香火钱的套路他见多了。',
+    '“真的一分钱都不要，大爷？”',
+    '“不用。”',
+  ].join('\n\n')
+  const fixedClinic = '老主任手里的圆珠笔停住了，抬头看了他两眼。'
+
+  const calls = []
+  const surgical = await polishManuscriptToHumanTarget({
+    manuscript: livelyGoodDraft,
+    polishConfig: { minimum: 100, maximum: 900, targetHumanRatio: 0.8 },
+    invokePolish: async (req) => {
+      calls.push(req)
+      return {
+        structuredOutput: {
+          cuts: [],
+          deaiRewrites: [
+            { original: clichePara, replacement: fixedClinic, keep: ['老主任'] },
+            { original: compressedPara, replacement: unpackedDialogue, keep: ['不要钱', '不用'] },
+          ],
+        },
+      }
+    },
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].plainTextWholePolish, false)
+  assert.ok(calls[0].schema)
+  assert.ok(surgical.manuscript.includes(unpackedDialogue))
+  assert.ok(surgical.manuscript.includes('“大夫，我常年稳在倒数第一，从来没为分数发过愁。”'))
+  assert.equal(surgical.prosePolish.humanAuthorship.passed, true)
+  assert.ok(surgical.prosePolish.humanAuthorship.after >= 0.8)
+})
