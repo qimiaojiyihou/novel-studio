@@ -444,6 +444,7 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
   const localRevision = inlineAction?.patchSource && inlineAction.modificationScope?.kind !== 'whole'
     ? { text: inlineAction.patchSource.text, scope: inlineAction.modificationScope }
     : undefined
+  const inlineRevision = inlineAction?.revision || null
   const codexSettings = bookAgentSettings(run.projectId)
   const agentProvider = normalizeAgentProvider(run.modelRoutes?.agentProvider ?? codexSettings?.agentProvider)
   const codexModel = run.modelRoutes?.codexModel ?? agentProviderModel(codexSettings, agentProvider)
@@ -510,7 +511,6 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
     authMethod: ['antigravity','grok'].includes(agentProvider) ? 'cached_token' : run.modelRoutes?.codexAuthMethod ?? (agentProvider === 'claude' ? codexSettings?.claudeAuthMethod || 'cli' : codexSettings?.authMethod || 'chatgpt'),
   }
   const agentLabel = agentProviderLabel(codexRunSettings.agentProvider)
-  const inlineRevision = inlineAction?.revision || null
   const revisionCandidate = inlineRevision?.parentCandidateId
     ? run.candidates?.find((candidate) => candidate.id === inlineRevision.parentCandidateId)
     : null
