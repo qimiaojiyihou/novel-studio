@@ -1,4 +1,4 @@
-import { dialogueTurns, connected } from './reference-dialogue.js'
+import { dialogueTurns, connected, banterExchange } from './reference-dialogue.js'
 
 // Match evidence in the prose itself. The writing prompt has a separate vocabulary
 // for matching an author's instructions to these same purposes.
@@ -12,7 +12,6 @@ const evidence = {
   克制情绪: [/强忍|忍住|压下|强压|忍了又忍|把泪憋/, /没让.*看见|把话咽|攥紧|哽住/],
   关键转折: [/改变主意|当机立断|拿定主意|猛然意识到|终于下定决心|拍板道|打定主意/, /可就在这时|就在这时|忽然发现|这才意识到/],
   日常过渡: [/转眼|一晃|几天后|数日后|到了次日|第二天一早|接下来的几天|吃完饭[，、].{2,30}(接着|收拾)|过了没几天/, /日子一天天|等到.*时候|又过了|忙完了/],
-  轻松打趣: [/打趣|调侃|开玩笑|揶揄|笑骂/, /噗嗤|乐了|笑出声|憋着笑/],
 }
 
 // Read successive quoted turns before splitting prose into fixed-size samples.
@@ -84,7 +83,7 @@ function probingSample(chunk, label, turns) {
 
 function proseWindows(text, chapters) {
   const windows = []
-  let negotiation, probing
+  let negotiation, probing, banter
   const seen = new Set()
   const count = Math.min(chapters.length, 96)
   for (let i = 0; i < count; i++) {
@@ -103,6 +102,10 @@ function proseWindows(text, chapters) {
       if (offset + 4800 < length) chunk = chunk.replace(/[^。！？!?\n]*$/u, '')
       const label = '自动选段 · ' + chapter.title
       const turns = dialogueTurns(chunk)
+      if (!banter) {
+        const text = banterExchange(chunk, turns)
+        if (text && text.length <= 600) banter = { text, label }
+      }
       const probe = probingSample(chunk, label, turns)
       if (probe && (!probing || probe.score > probing.score)) probing = probe
       const exchange = negotiationSample(chunk, label, turns)
@@ -127,11 +130,11 @@ function proseWindows(text, chapters) {
       collect()
     }
   }
-  return { windows, negotiation, probing }
+  return { windows, negotiation, probing, banter }
 }
 
 export function selectImportExcerpts(text, chapters) {
-  const { windows, negotiation, probing } = proseWindows(text, chapters)
+  const { windows, negotiation, probing, banter } = proseWindows(text, chapters)
   if (!windows.length) return []
   const ranks = windows.map(sample => {
     const quotes = (sample.text.match(/[“「『]/g) || []).length
@@ -148,7 +151,7 @@ export function selectImportExcerpts(text, chapters) {
   const result = [{ ...base.sample, use: '底色', primary: true }]
   const taken = new Set([base])
   const purposes = new Set()
-  for (const [use, dialogue] of [['熟人商量', negotiation], ['对白试探', probing]]) {
+  for (const [use, dialogue] of [['熟人商量', negotiation], ['对白试探', probing], ['轻松打趣', banter]]) {
     if (!dialogue || result.some(sample => sample.text === dialogue.text)) continue
     result.push({ text: dialogue.text, label: dialogue.label, use })
     purposes.add(use)

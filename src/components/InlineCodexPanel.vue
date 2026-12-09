@@ -98,6 +98,43 @@
           <button v-if="['pending','accepted'].includes(selectedCandidate.status) && !candidateIsChapterCard" type="button" @click="toggleAuthorEditor">{{ authorEditing ? '对照原候选' : selectedCandidate.status === 'accepted' ? '作者修订' : '手动编辑' }}</button>
         </div>
         <details v-if="selectedCandidate.evidence?.localCheck?.findings?.length" class="local-checks"><summary>本地编辑提醒 · {{ selectedCandidate.evidence.localCheck.hanCount }} 中文字</summary><p v-for="(finding,index) in selectedCandidate.evidence.localCheck.findings" :key="index">{{ finding.reason }}</p></details>
+        <details v-if="candidateIsManuscript && polishSuggestions.length" class="polish-suggestions" open>
+          <summary>
+            <span>精修待确认建议 · {{ polishSuggestions.length }} 项（可应用 {{ applicablePolishSuggestions.length }} 项）</span>
+            <button
+              v-if="canApplyPolishSuggestions && applicablePolishSuggestions.length"
+              type="button"
+              class="polish-apply-all"
+              :disabled="busy"
+              @click.stop="applyAllPolishSuggestions"
+            >全部应用可用建议</button>
+          </summary>
+          <div class="polish-suggestion-list">
+            <article
+              v-for="item in polishSuggestions"
+              :key="item.id"
+              class="polish-suggestion-card"
+              :class="{ 'is-done': item.applied || item.dismissed, 'is-stale': !item.applied && !item.dismissed && !item.available }"
+            >
+              <header class="polish-suggestion-head">
+                <span class="polish-suggestion-badge">{{ item.label }}</span>
+                <small v-if="item.applied">已应用到当前候选</small>
+                <small v-else-if="item.dismissed">已忽略</small>
+                <small v-else-if="!item.available">{{ item.reason }}</small>
+                <small v-else-if="item.keep?.length">保留事实：{{ item.keep.join(' / ') }}</small>
+                <div v-if="canApplyPolishSuggestions && !item.applied && !item.dismissed" class="polish-suggestion-actions">
+                  <button type="button" :disabled="busy || !item.available" @click="applyPolishSuggestion(item)">应用到候选</button>
+                  <button type="button" class="subtle" :disabled="busy" @click="dismissPolishSuggestion(item.id)">忽略</button>
+                </div>
+              </header>
+              <div class="polish-suggestion-diff">
+                <div><strong>原段</strong><p>{{ item.original }}</p></div>
+                <div v-if="item.kind === 'cut'"><strong>建议删除（对照依据）</strong><p>{{ item.evidence || '删除此段' }}</p></div>
+                <div v-else><strong>建议改为</strong><p>{{ item.replacement }}</p></div>
+              </div>
+            </article>
+          </div>
+        </details>
         <div class="inline-candidate-preview" :class="{ 'is-diff': candidateIsManuscript && manuscriptView === 'diff' && !authorEditing }" tabindex="0" aria-label="候选内容预览">
           <CreativeCandidateEditor v-if="authorEditing && authorDraft" v-model="authorDraft" />
           <div v-else-if="candidateIsPlanningBundle" class="planning-bundle-candidate">
@@ -218,7 +255,7 @@
           <div v-else class="inline-candidate-text">{{ candidateText }}</div>
         </div>
         <div class="candidate-decision-dock">
-        <p v-if="authorDraftDirty" class="draft-note">手动修改尚未确认{{ authorEditing ? '，确认时将保存你的编辑。' : '；上方是原候选，确认时将保存你的编辑。' }}<button type="button" class="discard-author-draft" @click="resetAuthorDraft">撤销手动修改</button></p>
+        <p v-if="authorDraftDirty" class="draft-note">手动修改或已应用建议尚未确认，确认时将保存当前内容。<button type="button" class="discard-author-draft" @click="resetAuthorDraft">撤销修改</button></p>
         <p v-if="selectedCandidate.artifactType === 'renderer_draft'" class="draft-note">接受后只填入当前编辑器，仍需点击原表单的保存按钮。</p>
         <p v-if="candidateIsStale" class="draft-note">{{ selectedCandidate.overrideReason || '这份候选已被更新版本替代，只可查看或继续修改。' }}</p>
         <p v-else-if="selectedCandidate.status === 'accepted'" class="draft-note accepted">{{ chapterCardDirty ? '当前手动修改还没有写入项目。' : `这一版已经写入项目；可以手动编辑，也可以在下方继续要求 ${agentLabel} 修改。` }}</p>
@@ -230,7 +267,7 @@
         <div v-else-if="chapterCardCanSaveAccepted" class="inline-candidate-actions">
           <button type="button" class="accent" :disabled="busy || chapterCardIssues.length > 0" @click="saveAcceptedChapterCard">{{ busy ? '保存中…' : '保存手动修改' }}</button>
         </div>
-        <div v-if="selectedCandidate.status === 'accepted' && authorEditing && !candidateIsChapterCard" class="inline-candidate-actions"><button class="accent" :disabled="busy" @click="saveAuthorRevision">保存为作者修订版</button></div>
+        <div v-if="selectedCandidate.status === 'accepted' && (authorEditing || authorDraftDirty) && !candidateIsChapterCard" class="inline-candidate-actions"><button class="accent" :disabled="busy" @click="saveAuthorRevision">保存为作者修订版</button></div>
         </div>
       </section>
 
@@ -351,6 +388,11 @@ import {
   inlineConversationScope,
   inlineConversationReuseNote as conversationReuseCopy,
 } from '../utils/inline-conversation.js'
+import {
+  applyProsePolishSuggestion,
+  collectProsePolishSuggestions,
+  locateSuggestionInManuscript,
+} from '../utils/prose-polish-suggestions.js'
 const InlineManuscriptDiff = defineAsyncComponent(() => import('./InlineManuscriptDiff.vue'))
 
 const props = defineProps({
@@ -406,14 +448,69 @@ const chapterCardOriginal = ref(null)
 const authorEditing = ref(false)
 const authorDraft = ref(null)
 const authorDraftId = ref('')
+const appliedPolishIds = ref([])
+const dismissedPolishIds = ref([])
+const activeCandidatePayload = computed(() => (authorDraftId.value === selectedCandidate.value?.id && authorDraft.value)
+  ? authorDraft.value
+  : selectedCandidate.value?.payload)
 const authorDraftDirty = computed(() => Boolean(authorDraftId.value === selectedCandidate.value?.id && authorDraft.value && draftDigest(authorDraft.value) !== draftDigest(selectedCandidate.value.payload)))
-function resetAuthorDraft() { authorDraft.value = JSON.parse(JSON.stringify(selectedCandidate.value.payload)) }
+function resetAuthorDraft() {
+  authorDraft.value = JSON.parse(JSON.stringify(selectedCandidate.value.payload))
+  appliedPolishIds.value = []
+}
 function toggleAuthorEditor() {
   if (authorDraftId.value !== selectedCandidate.value.id) {
     authorDraft.value = JSON.parse(JSON.stringify(selectedCandidate.value.payload))
     authorDraftId.value = selectedCandidate.value.id
   }
   authorEditing.value = !authorEditing.value
+}
+const canApplyPolishSuggestions = computed(() => Boolean(
+  candidateIsManuscript.value
+  && ['pending', 'accepted'].includes(selectedCandidate.value?.status)
+  && !streaming.value,
+))
+const polishSuggestions = computed(() => {
+  const raw = collectProsePolishSuggestions(selectedCandidate.value?.evidence?.prosePolish)
+  if (!raw.length) return []
+  const currentText = String(activeCandidatePayload.value?.manuscript || activeCandidatePayload.value?.text || '')
+  return raw.map((item) => {
+    const applied = appliedPolishIds.value.includes(item.id)
+    const dismissed = dismissedPolishIds.value.includes(item.id)
+    const located = applied || dismissed ? { available: false, reason: '' } : locateSuggestionInManuscript(currentText, item)
+    return { ...item, applied, dismissed, available: located.available, reason: located.reason }
+  })
+})
+const applicablePolishSuggestions = computed(() => polishSuggestions.value.filter(item => !item.applied && !item.dismissed && item.available))
+function ensureAuthorDraftForCandidate() {
+  if (!selectedCandidate.value) return null
+  if (authorDraftId.value !== selectedCandidate.value.id || !authorDraft.value) {
+    authorDraft.value = JSON.parse(JSON.stringify(selectedCandidate.value.payload || {}))
+    authorDraftId.value = selectedCandidate.value.id
+  }
+  return authorDraft.value
+}
+function applyPolishSuggestion(item) {
+  if (!canApplyPolishSuggestions.value || busy.value) return
+  const draft = ensureAuthorDraftForCandidate()
+  if (!draft) return
+  const key = typeof draft.manuscript === 'string' ? 'manuscript' : 'text'
+  const res = applyProsePolishSuggestion(String(draft[key] || ''), item)
+  if (!res.applied) {
+    actionError.value = res.reason || '原段已变化，无法应用该建议'
+    return
+  }
+  actionError.value = ''
+  draft[key] = res.manuscript
+  if (!appliedPolishIds.value.includes(item.id)) appliedPolishIds.value = [...appliedPolishIds.value, item.id]
+}
+function dismissPolishSuggestion(id) {
+  if (!dismissedPolishIds.value.includes(id)) dismissedPolishIds.value = [...dismissedPolishIds.value, id]
+}
+function applyAllPolishSuggestions() {
+  for (const item of [...applicablePolishSuggestions.value]) {
+    applyPolishSuggestion(item)
+  }
 }
 let agentCleanup = null
 let codexCleanup = null
@@ -477,7 +574,7 @@ const candidateCanAccept = computed(() => selectedCandidate.value?.status === 'p
 const candidateIsChapterTitle = computed(() => selectedStep.value?.input?.target?.kind === 'chapter_field'
   && selectedStep.value?.input?.target?.fieldKey === 'title')
 const candidateIsJson = computed(() => !['planning_field', 'renderer_draft', 'manuscript_selection', 'planning_document_bundle', 'planning_entity_bundle', 'planning_chapter_bundle'].includes(selectedCandidate.value?.artifactType) && selectedCandidate.value?.artifactType !== 'manuscript')
-const candidateText = computed(() => selectedCandidate.value?.payload?.text || selectedCandidate.value?.payload?.manuscript || '')
+const candidateText = computed(() => activeCandidatePayload.value?.text || activeCandidatePayload.value?.manuscript || '')
 const streamingText = computed(() => visibleCodexStream(streamingOutput.value))
 const streamingHeading = computed(() => {
   if (prosePolishing.value) return '正在精修对白与叙述'
@@ -487,7 +584,7 @@ const streamingHeading = computed(() => {
 const composedManuscript = computed(() => composeInlineManuscriptCandidate({
   source: props.sourceManuscript,
   artifactType: selectedCandidate.value?.artifactType,
-  payload: selectedCandidate.value?.payload,
+  payload: activeCandidatePayload.value,
   action: selectedStep.value?.input,
 }))
 const candidateTypeLabel = computed(() => ({ planning_field: '字段候选', planning_document_bundle: '整页候选', planning_entity_bundle: '整卡候选', planning_chapter_bundle: '整章规划候选', renderer_draft: '编辑器草稿', manuscript: '完整正文', manuscript_selection: '选区替换', chapter_card: '章节合同', scene_plan: '结构化场景卡', chapter_state: '章后状态', continuity_audit: '审计报告', quality_review: '质量报告' }[selectedCandidate.value?.artifactType] || selectedCandidate.value?.artifactType || ''))
@@ -586,6 +683,8 @@ watch(() => selectedCandidate.value?.id, () => {
   authorEditing.value = false
   authorDraft.value = null
   authorDraftId.value = ''
+  appliedPolishIds.value = []
+  dismissedPolishIds.value = []
   bundleSelectedKeys.value = candidateIsPlanningBundle.value ? bundleFields.value.map((field) => field.key) : []
   resetChapterCardDraft()
 }, { immediate: true })
@@ -987,6 +1086,23 @@ function eventText(event) {
 
 <style scoped>
 .protection-editor{padding:12px;border:1px solid #aac4c9;border-radius:8px;color:#37565f}.protection-editor textarea{box-sizing:border-box;width:100%;min-height:180px;max-height:340px;resize:vertical;overflow:auto;background:white;color:#263e45;line-height:1.8;padding:12px;border:1px solid #aac4c9}.local-checks{padding:10px 14px;background:#fff6e6;color:#6b542c;font-size:13px;line-height:1.6}.conversation-head-actions{flex-wrap:wrap}
+.polish-suggestions{margin:8px 0;padding:10px 12px;border:1px solid #49575c;background:#222a2e;color:#e8dfd2;font-size:12px}
+.polish-suggestions summary{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;font-weight:600;color:#f1d3b5}
+.polish-apply-all{padding:4px 9px;border:1px solid #bd563c;background:#bd563c;color:#fff;font-size:11px;cursor:pointer}
+.polish-suggestion-list{display:flex;flex-direction:column;gap:8px;margin-top:10px;max-height:240px;overflow:auto}
+.polish-suggestion-card{padding:8px 10px;border:1px solid #3c474c;background:#1c2326}
+.polish-suggestion-card.is-done{opacity:.62}
+.polish-suggestion-card.is-stale{border-color:#6b4b3e;opacity:.75}
+.polish-suggestion-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.polish-suggestion-badge{padding:2px 6px;background:#3a4b52;color:#f4ede4;font-size:11px}
+.polish-suggestion-head small{color:#9ea9ad;font-size:11px}
+.polish-suggestion-actions{display:flex;gap:6px;margin-left:auto}
+.polish-suggestion-actions button{padding:3px 8px;border:1px solid #6b8890;background:#2d4248;color:#f4ede4;font-size:11px;cursor:pointer}
+.polish-suggestion-actions button.subtle{border-color:#505b60;background:transparent;color:#aeb7ba}
+.polish-suggestion-actions button:disabled{opacity:.45;cursor:not-allowed}
+.polish-suggestion-diff{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;line-height:1.55}
+.polish-suggestion-diff strong{display:block;margin-bottom:2px;color:#9ea9ad;font-size:10px}
+.polish-suggestion-diff p{margin:0;white-space:pre-wrap;word-break:break-word;color:#e8dfd2}
 .inline-codex-panel { position: fixed; z-index: 115; top: 82px; right: 16px; bottom: 16px; width: min(1320px, calc(100vw - 32px)); display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--ns-border-strong); background: var(--ns-surface); color: var(--ns-text); box-shadow: var(--ns-shadow-lg); container-type: inline-size; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .inline-codex-panel.is-minimized { top: auto; bottom: 24px; width: min(390px, calc(100vw - 48px)); height: auto; }

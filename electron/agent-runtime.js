@@ -2,9 +2,9 @@ import { isReferenceDraftTarget } from './inline-creative.js'
 import { validateChapterCard, validateScenePlan } from './creative-quality.js'
 import { CodexCancelledError } from './codex-agent-gateway.js'
 import { cleanPlanningFieldText } from './generated-text.js'
-import { checkManuscript, manuscriptCharacterCount } from './manuscript-checks.js'
+import { analyzeProseFingerprints, checkManuscript, estimateHumanAuthorship, HUMAN_AUTHORSHIP_TARGET, manuscriptCharacterCount } from './manuscript-checks.js'
 import { applyTextPatches, assertProtectedText } from './manuscript-patches.js'
-import { applyProseCuts, proseCutMessages, PROSE_CUT_SCHEMA } from './prose-polish.js'
+import { polishManuscriptToHumanTarget } from './prose-polish.js'
 import { normalizePlanningChapterBundleCandidate, normalizePlanningDocumentBundleCandidate, normalizePlanningEntityBundleCandidate } from './planning-bundle.js'
 import { COLLABORATIVE_WORKFLOW_ID, collaborativeExecution, collaborativeRepairInput, reviewedIssues } from './collaborative-writing.js'
 
@@ -618,36 +618,47 @@ export class AgentRuntime {
     const manuscript = candidatePayload('chapter', result).manuscript
     if (typeof manuscript !== 'string' || !manuscript.trim()) return
     const before = manuscriptCharacterCount(manuscript)
-    const { minimum = 0, maximum = 0 } = prepared.prosePolish
-    if (before <= minimum) {
-      result.prosePolish = { status: 'draft_kept', cuts: [], before, after: before, minimum, maximum, overBy: 0 }
+    const { minimum = 0, maximum = 0, targetHumanRatio = HUMAN_AUTHORSHIP_TARGET } = prepared.prosePolish
+    const fpBefore = analyzeProseFingerprints(manuscript)
+    const authBefore = estimateHumanAuthorship(manuscript, { target: targetHumanRatio, fingerprintReport: fpBefore })
+    const overLimit = maximum > 0 && before > maximum
+    const hasTargets = fpBefore.hotspots.length > 0 || !authBefore.passed || overLimit
+    if (before <= minimum && !hasTargets) {
+      result.prosePolish = {
+        status: 'draft_kept', cuts: [], before, after: before, minimum, maximum, overBy: 0,
+        humanAuthorship: { before: authBefore.humanRatio, after: authBefore.humanRatio, target: targetHumanRatio, passed: authBefore.passed, passes: 0 },
+      }
       return
     }
     this._emit(run.id, 'prose_polish_started', { stepId: step.id })
     try {
-      const reply = await this.codexGateway.prompt({
-        agentRunId: run.id,
-        agentStepId: step.id,
-        messages: proseCutMessages({ manuscript, ...prepared.prosePolish }),
-        outputSchema: PROSE_CUT_SCHEMA,
-        signal: AbortSignal.any([signal, AbortSignal.timeout(240000)]),
-        allowExecFallback: false,
-        settings: { ...settings, isolatedScene: true, publishOutput: false, stepLabel: '正文精修', displayTitle: '正文精修 · ' + prepared.displayTitle },
+      const polished = await polishManuscriptToHumanTarget({
+        manuscript,
+        polishConfig: prepared.prosePolish,
+        invokePolish: async ({ messages, schema, pass }) => {
+          const reply = await this.codexGateway.prompt({
+            agentRunId: run.id,
+            agentStepId: step.id,
+            messages,
+            outputSchema: schema,
+            signal: AbortSignal.any([signal, AbortSignal.timeout(240000)]),
+            allowExecFallback: false,
+            settings: {
+              ...settings,
+              isolatedScene: true,
+              publishOutput: false,
+              stepLabel: pass > 1 ? `正文精修（第${pass}轮达标校准）` : '正文精修',
+              displayTitle: `正文精修 · ${prepared.displayTitle || ''}`.trim(),
+            },
+          })
+          if (signal.aborted) throw new CodexCancelledError()
+          return reply
+        },
       })
-      if (signal.aborted) throw new CodexCancelledError()
-      if (!['cuts', 'dialogueEdits', 'narrationEdits'].some(key => Array.isArray(reply.structuredOutput?.[key]))) {
-        throw new Error('正文精修未返回删减建议')
-      }
-      const revised = applyProseCuts(manuscript, reply.structuredOutput, prepared.prosePolish)
-      result.manuscript = revised.manuscript
-      result.structuredOutput = { ...result.structuredOutput, manuscript: revised.manuscript }
-      result.prosePolish = {
-        status: revised.manuscript !== manuscript ? 'applied' : 'no_changes', cuts: revised.cuts,
-        ...(revised.dialogueEdits?.length && { dialogueEdits: revised.dialogueEdits }),
-        ...(revised.narrationEdits?.length && { narrationEdits: revised.narrationEdits }),
-        before, after: manuscriptCharacterCount(revised.manuscript),
-        usage: reply.usage || {},
-      }
+      result.manuscript = polished.manuscript
+      if (typeof result.content === 'string') result.content = polished.manuscript
+      result.structuredOutput = { ...result.structuredOutput, manuscript: polished.manuscript }
+      result.prosePolish = polished.prosePolish
     } catch {
       if (signal.aborted) throw new CodexCancelledError()
       result.prosePolish = { status: 'draft_kept', cuts: [], before, after: before }

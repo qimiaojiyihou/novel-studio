@@ -6,6 +6,17 @@ import {
   runEmbeddedModelTask,
   shapeModelResult,
 } from './model-adapter.js'
+import { polishManuscriptToHumanTarget } from './prose-polish.js'
+
+function parseLooseJsonObject(raw = '') {
+  const text = String(raw || '').trim().replace(/^```(?:json)?\s*|\s*```$/giu, '').trim()
+  try { return JSON.parse(text) } catch {}
+  const start = text.indexOf('{'), end = text.lastIndexOf('}')
+  if (start >= 0 && end > start) {
+    try { return JSON.parse(text.slice(start, end + 1)) } catch {}
+  }
+  return null
+}
 
 class GoServiceUnavailableError extends Error {}
 class GoTaskTooLargeError extends Error {}
@@ -169,9 +180,41 @@ export function createModelGateway({ getGoRuntime, createTaskAgent, onGoUnavaila
           })
           if (controller.signal.aborted) throw new GenerationCancelledError()
           prepared.modelProfile.model = result.modelSnapshot?.model || model
-          const shaped = shapeModelResult(prepared, result.content, result.backend, result.usage || null)
-          emit({ type: 'completed', content: result.content, ...(shaped.usage ? { usage: shaped.usage } : {}) })
-          return { ...shaped, backend: result.backend, modelSnapshot: result.modelSnapshot }
+          let shaped = shapeModelResult(prepared, result.content, result.backend, result.usage || null)
+          let finalContent = result.content
+          let prosePolish = null
+          if (input.prosePolish && prepared.task === 'chapter' && typeof shaped.manuscript === 'string' && shaped.manuscript.trim()) {
+            try {
+              emit({ type: 'prose_polish_started' })
+              const polished = await polishManuscriptToHumanTarget({
+                manuscript: shaped.manuscript,
+                polishConfig: input.prosePolish,
+                invokePolish: async ({ messages, schema }) => {
+                  const reply = await gateway.prompt({
+                    agentRunId: randomUUID(),
+                    agentStepId: 'prose-polish',
+                    messages,
+                    outputSchema: schema,
+                    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(240000)]),
+                    allowExecFallback: false,
+                    settings: { ...parameters, agentProvider: agentName, isolatedScene: true, publishOutput: false, authMethod },
+                  })
+                  if (controller.signal.aborted) throw new GenerationCancelledError()
+                  return reply
+                },
+              })
+              prosePolish = polished.prosePolish
+              if (polished.manuscript !== shaped.manuscript) {
+                finalContent = polished.manuscript
+                shaped = { ...shaped, manuscript: polished.manuscript, content: polished.manuscript }
+              }
+              emit({ type: 'prose_polish_completed', prosePolish })
+            } catch (polishErr) {
+              if (controller.signal.aborted || polishErr instanceof GenerationCancelledError) throw new GenerationCancelledError()
+            }
+          }
+          emit({ type: 'completed', content: finalContent, ...(shaped.usage ? { usage: shaped.usage } : {}) })
+          return { ...shaped, ...(prosePolish && { prosePolish }), backend: result.backend, modelSnapshot: result.modelSnapshot }
         } catch (error) {
           if (controller.signal.aborted || error.name === 'CodexCancelledError' || error instanceof GenerationCancelledError) {
             emit({ type: 'cancelled' })
@@ -221,6 +264,33 @@ export function createModelGateway({ getGoRuntime, createTaskAgent, onGoUnavaila
             }
             if (!control.useGo && !result) {
               result = await runEmbeddedModelTask(prepared, { taskId, signal: controller.signal, onEvent: forwardEvent })
+            }
+            if (input.prosePolish && prepared.task === 'chapter' && prepared.execution === 'remote' && typeof result?.manuscript === 'string' && result.manuscript.trim()) {
+              try {
+                const polished = await polishManuscriptToHumanTarget({
+                  manuscript: result.manuscript,
+                  polishConfig: input.prosePolish,
+                  invokePolish: async ({ messages, schema }) => {
+                    const polishMessages = schema
+                      ? messages.map((m, idx) => idx === 0
+                        ? { ...m, content: `${m.content}\n\n只返回符合以下 JSON Schema 的单个 JSON 对象，禁止附加 Markdown 代码围栏或说明：\n${JSON.stringify(schema)}` }
+                        : m)
+                      : messages
+                    const temp = schema ? 0.2 : 0.72
+                    const reply = await runEmbeddedModelTask(
+                      { ...prepared, task: 'rewrite', messages: polishMessages, temperature: temp, stream: false, parameters: { ...prepared.parameters, temperature: temp } },
+                      { taskId: `${taskId}-polish`, signal: controller.signal, onEvent: () => {} },
+                    )
+                    const rawText = reply?.text || reply?.content || ''
+                    return schema
+                      ? { structuredOutput: parseLooseJsonObject(rawText), content: rawText, usage: reply?.usage }
+                      : { content: rawText, usage: reply?.usage }
+                  },
+                })
+                result = { ...result, manuscript: polished.manuscript, content: polished.manuscript, prosePolish: polished.prosePolish }
+              } catch (polishErr) {
+                if (control.cancelRequested || polishErr instanceof GenerationCancelledError) throw new GenerationCancelledError()
+              }
             }
             return { ...result, attemptCount: attempt }
           } catch (error) {

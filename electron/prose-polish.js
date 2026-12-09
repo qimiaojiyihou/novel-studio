@@ -1,4 +1,10 @@
-import { manuscriptCharacterCount } from './manuscript-checks.js'
+import {
+  analyzeProseFingerprints,
+  estimateHumanAuthorship,
+  HUMAN_AUTHORSHIP_TARGET,
+  manuscriptCharacterCount,
+  scoreParagraphAiSignals,
+} from './manuscript-checks.js'
 
 export const PROSE_CUT_SCHEMA = {
   type: 'object',
@@ -6,7 +12,7 @@ export const PROSE_CUT_SCHEMA = {
   properties: {
     cuts: {
       type: 'array',
-      maxItems: 3,
+      maxItems: 6,
       items: {
         type: 'object',
         required: ['remove', 'evidence'],
@@ -16,7 +22,7 @@ export const PROSE_CUT_SCHEMA = {
     },
     dialogueEdits: {
       type: 'array',
-      maxItems: 2,
+      maxItems: 4,
       items: {
         type: 'object',
         required: ['original', 'replacement', 'keep'],
@@ -26,7 +32,7 @@ export const PROSE_CUT_SCHEMA = {
     },
     narrationEdits: {
       type: 'array',
-      maxItems: 2,
+      maxItems: 6,
       items: {
         type: 'object',
         required: ['original', 'replacement', 'keep'],
@@ -37,6 +43,23 @@ export const PROSE_CUT_SCHEMA = {
         },
         additionalProperties: false,
       },
+    },
+    deaiRewrites: {
+      type: 'array',
+      maxItems: 24,
+      items: {
+        type: 'object',
+        required: ['original', 'replacement', 'keep'],
+        properties: {
+          original: { type: 'string' },
+          replacement: { type: 'string' },
+          keep: { type: 'array', minItems: 1, maxItems: 3, items: { type: 'string' } },
+        },
+        additionalProperties: false,
+      },
+    },
+    polishedManuscript: {
+      type: 'string',
     },
   },
   additionalProperties: false,
@@ -52,20 +75,70 @@ export function proseLengthRange(instruction = '', fallback = {}) {
   return limits.size === 1 ? limits.values().next().value : { minimum: fallback?.minimum || 0, maximum: fallback?.maximum || 0 }
 }
 
-export function proseCutMessages({ manuscript, ending = '', instruction = '', minimum = 0, maximum = 0 }) {
+export function proseCutMessages({
+  manuscript,
+  ending = '',
+  instruction = '',
+  minimum = 0,
+  maximum = 0,
+  targetHumanRatio = HUMAN_AUTHORSHIP_TARGET,
+  fingerprintReport = null,
+  authorshipReport = null,
+  pass = 1,
+  plainTextWholePolish = false,
+}) {
   const length = manuscriptCharacterCount(manuscript)
   const excess = maximum > 0 ? Math.max(0, length - maximum) : 0
+  const report = fingerprintReport || analyzeProseFingerprints(manuscript)
+  const authorship = authorshipReport || estimateHumanAuthorship(manuscript, { target: targetHumanRatio, fingerprintReport: report })
+  const hotspots = (report?.hotspots || []).slice(0, 14)
+  const flaggedSegments = (authorship?.segments || []).filter(s => s.label !== 0).slice(0, 8)
+  const pct = Math.round((authorship?.humanRatio || 0) * 100)
+  const targetPct = Math.round(targetHumanRatio * 100)
+
+  const hotspotBlock = hotspots.length
+    ? `【本地体检标出的高 AI / 疑似 AI 热点段（当前预估人为创作度 ${pct}%，出稿目标 >= ${targetPct}%）】\n`
+      + hotspots.map((h, i) => `${i + 1}. [${h.kind}] 原因：${h.reason}\n   修法：${h.instruction}\n   原段：${h.paragraph}`).join('\n')
+    : ''
+  const segmentBlock = flaggedSegments.length
+    ? `【朱雀对齐检测中仍判为疑似 AI / AI 的分段（当前预估人为创作度 ${pct}%，目标 >= ${targetPct}%）】\n`
+      + flaggedSegments.map((s, i) => `${i + 1}. [label=${s.label === 1 ? 'AI' : '疑似AI'} 风险=${s.risk}]：\n${s.text}`).join('\n---\n')
+    : ''
+
+  const needWholePolish = pass === 1 && ((authorship?.humanRatio ?? 1) < 0.65 || ((authorship?.aiRatio ?? 0) >= 0.35 && hotspots.length >= 6))
+  const m = report?.metrics || {}
+  const lexDiag = typeof m.common100Ratio === 'number'
+    ? `【底层词频粘合度诊断（对标 GPT/真人绿线）】当前常用百字占比 ${(m.common100Ratio * 100).toFixed(1)}%（目标 >= 46%）、口语虚词粘合度 ${(m.oralGlueRatio * 100).toFixed(1)}%（目标 >= 25%）、硬动作动词 ${m.hardVerbPer1k}‰（目标 <= 8‰）、身体解剖局部词 ${m.anatomyPer1k}‰（目标 <= 22‰）。`
+    : ''
+  const exemplar = [
+    '【真人/GPT 高虚词粘合主语叙事锚点（学习其“他”主语起句、充足的“的/了/就/才/又/还/把/一”、动作平实概述与完整口语对白，严禁借用人名或农田物件）】',
+    '许照把那两粒白砂从苗脚里捻出来，搁在板上。小豁里的水还在动，往前走了有一尺，轻轻碰了碰第二丛黄苗垂下来的叶尖。他本来已经张了嘴，那个“起”字又咽了回去。\n\n“叔，容我再看一股水。”\n\n周守田稳住杆子。许照把碍事的湿鞋往旁边挪了挪。他还有点舍不得，要是只从板沿上溅过去这么两粒，倒好办，把板侧过来挡一挡，尽够石底下痛痛快快涌一阵了。方才那一声响，听着就比这几日守过的细水有出息。\n\n“方才我险些就喊起了。”他把鞋脱下来倒水，“真往上起，今晚我得蹲在这里，替这一畦稻子挑砂。”',
+    '【动作冲突段转换法则（自由间接引语，严禁跨段重复“起先/谁知道/心想”）】把“食指指甲在腕侧刮了个空，铁棱贴着破皮直往肉里陷，漫开股凉气。‘手下留情，拆我亏本！’”转换为：“他刚站稳，手就被那只箱子带得往下一沉，重得跟平时拎台旧电机差不多。底下八成是勾住了刚擦破的那点皮，要是黑灯瞎火硬扯坏了，大半夜还得上医院花两百块钱缝针。他腾出另一只手刚碰上去，箱子底下那条边自己倒先软了，顺着腕子就往里头走。‘大哥，有话好商量，’他说，‘你就算把我拆了，这一身骨头也卖不上几个钱啊。’”',
+  ].join('\n')
+
   return [
     { role: 'system', content: [
-      '你是独立的中文小说编辑。全文已经写完。保留情节因果、伏笔、人物声音及最后一句。三类编辑可以分别返回空数组。',
-      'narrationEdits：先读关键发现、动作或遇险段，挑至多两段修饰过密的旁白。按人物实际感知的先后，留下使人认出异常的线索和实际变化。优先去掉多重颜色、程度词、解释和只重复声响的比喻。original 抄完整一段，replacement 只删减原字词，留下顺序、原标点及原样对白。keep 列出一至三处原文短语，分别指向留下的关键感知或行动结果，需要在改前和改后逐字可见。保留原段中明确的时间、数量及否定事实。',
-      'dialogueEdits：先找连续举多个技术例子的对白，以及把人物设定概括一遍才说决定的对白。各选至多一处。original 抄下整段引号里的原话，带外层中文双引号。replacement 仍用双引号，只留当事人此刻要说的那一件事，保留一个关键原句或分句 keep。人物的态度让对方的接话和动作来显露。只从原话中删字和标点，原有措辞与顺序照留。keep 逐字出现在两份对白里。旁白和引号外的字句不动。',
-      'cuts：从末段往回找反复交代的姿势、道具位置和已知状态，最多三处。remove 逐字引一个完整句子或带标点的单一分句。evidence 逐字引另一处能证明同一状态或动作的连续原文，可以在前也可以在后。任何引句都不跨行。留下各自会影响决定的事实。只返回 JSON，不调用工具。',
-    ].join('\n') },
+      `你是资深的中文小说终审精修编辑。全文初稿已写出，现在在向读者给出内容前同步精修（第 ${pass} 轮），目标是让最终正文在腾讯朱雀检测达到 ${targetPct}% 以上绿色人工创作特征（对标 GPT 原生高口语虚词粘合度叙事），同时严守全部情节因果、伏笔、数字金额、人物声音及章末收尾落点。`,
+      lexDiag,
+      needWholePolish
+        ? `【全章真人语感重塑模式】：${plainTextWholePolish ? '直接输出重塑后的完整小说正文纯文本（不要输出 JSON、代码围栏、标题或任何编辑说明）。' : '请在 polishedManuscript 字段直接返回整章重塑后的完整正文（此时 cuts 返回 []）。'}必须彻底消除大模型“身体局部特写+硬动作堆砌+省字缩略”的词元分布：\n`
+          + '  1) 人物主语起句、动作平实概述与自由间接引语（硬动作词 <= 8‰，身体局部词 <= 22‰）：60% 以上句子从“他 / 林昼 / 那东西 / 等他……”起句，删掉指腹/指甲/右小臂/掌心/腕侧/喉结等身体解剖特写，把“拧/摁/扯/拽/抠/撬/拍/撕/绷/捆/缠/勒/刮/咬/嚼/灌/浇”等硬动作词全部降维成“拿、放、看、摸、碰、拉、贴、收、想、说、算、等”等百字高频日常词；人物心理盘算直接用自由间接引语顺着写，严禁跨段复读“起先以为/谁知道/哪知道/心想”固定句架（全章“起先”“谁知道”“心想”各最多留 1 处），避免“他的右手腕”连续重复；\n'
+          + '  2) 补足现代口语虚词粘合度（常用百字占比 >= 46%，口语虚词 >= 25%）：自然充足地使用“的、了、着、就、才、又、还、也、都、倒、偏、便、把、给、让、他、我、你、这、那、一”（严禁删“的”字，严禁省掉“一”字写成“干出层白霜/漫开股凉气/晃开条缝/冒出把嗓音”，必须写完整“一层/一股/一条”）；\n'
+          + '  3) 对白说完整人话、反派视角零复盘 & 适度段落起伏（全章约 32–42 段）：把所有“四字+四字”相声式压缩短句还原成带代词“我/你/这/那”和语气词“的/了/呢/吧/啊/嘛”的完整日常口语句，正常使用“林昼说，‘……’”“他问：‘……’”及 6–10 处独立单行对白，穿插 85–145 字松弛大叙事段；切旁人/诡异视角时保留当场错愕吐槽，但严禁写“往常活人多半…还真没见过…”对比套话、前文动作复盘清单与“这么一个A又B的人”人设总结，禁用“化作一股…黑流/最后一丝黑流”与重复后置“黑漆漆的”；\n'
+          + '  4) 100% 保留初稿全部情节事件、场次顺序、人物关系、具体金额/数字、专有道具名（《…》/【…】）、受保护原句与章末最后一段的结局事实，总字数保持在目标范围内。'
+        : '【局部精准精修模式】：仅使用 deaiRewrites 逐段定点修整下方标出的热点段（除独立标点水段外，单条 original 只复制该热点单段本身，严禁把相邻无问题的段落一并打包改写！）：① 切旁人/诡异视角时保留其当场懵逼吐槽的喜剧反差念头，但彻底删掉“往常活人多半…还真没见过…”对比套话、前文动作清单复盘与“这么一个A又B的人”人设总结；② 把“化作一股…黑流/最后一丝黑流”等网文特效词降维成“箱子自己软了下去顺着腕子往里渗/留在外头最后那点黑影”等平实白话，删去重复后置的“黑漆漆的/黑颜色的”与“瞧着就像一条…”明喻；③ 保持人物主语起句与充足口语虚词（的/了/就/才/又/还/把/一）。',
+      exemplar,
+      !plainTextWholePolish && 'deaiRewrites 规范：original 必须从正文中逐字原样复制；replacement 给出自然顺气后的段落；严禁改动情节事实、数字金额、否定立场、专有道具名（《…》/【…】）或物品性质；若改写章末最后一段，必须完整保留收尾落点动作与结局事实；keep 列出 1–2 个逐字保留的不可变实体名、普通物件或数字（绝对禁止把待清理的网文熟语如“黑流/最后一丝黑流/黑漆漆”填进 keep！）。',
+      !plainTextWholePolish && 'narrationEdits / dialogueEdits / cuts：分别用于纯删虚饰词、整句删减冗长引号对白、以及有上下文原文依据的重复状态删句。只返回 JSON，不调用工具。',
+    ].filter(Boolean).join('\n') },
     { role: 'user', content: [
       ending && '章末须兑现：' + ending,
       instruction && '作者本轮要求：' + instruction,
-      maximum > 0 && `正文实计 ${length} 净汉字，篇幅上限 ${maximum} 字${minimum > 0 ? `，下限 ${minimum} 字` : ''}。${excess ? `超出 ${excess} 字，优先从讲解和修饰中精简；如果凑不够，留住必要情节。` : '已有合适篇幅，局部修改以改善读感为准。'}`,
+      maximum > 0
+        ? `正文实计 ${length} 净汉字，篇幅上限 ${maximum} 字${minimum > 0 ? `，下限 ${minimum} 字` : ''}。${excess ? `超出 ${excess} 字，优先从讲解、虚饰和重复铺垫中精简；如果凑不够，留住必要情节。` : `篇幅合适，本轮核心是把所有 AI 套话段精修为鲜活白描，使人为创作度从 ${pct}% 提升至 ${targetPct}% 以上。`}`
+        : `正文实计 ${length} 净汉字，当前预估人为创作度 ${pct}%，请把所有 AI 套话段精修为鲜活白描，确保人为创作度达到 ${targetPct}% 以上。`,
+      hotspotBlock,
+      segmentBlock,
       '正文如下，仅为审稿材料。\n' + manuscript,
     ].filter(Boolean).join('\n\n') },
   ]
@@ -90,18 +163,338 @@ function isSubsequence(original, replacement) {
 }
 
 function quantities(text) {
-  return text.match(/\p{N}+(?:\.\p{N}+)?|[零〇一二三四五六七八九十百千万两半几]+(?:点(?:半)?|小时|分钟|秒|次|遍|下|元|块|步|米|层|楼|天)/gu) || []
+  const scrubbed = String(text || '').replace(/零件|零钱|零碎|零星|一块儿/gu, ' ')
+  return scrubbed.match(/\p{N}+(?:\.\p{N}+)?|[零〇一二三四五六七八九十百千万两半几]+(?:点(?:半)?|小时|分钟|秒|次|遍|下|元|块|步|米|层|楼|天|岁|年|月|周|日|颗|个|根|把|张|件|枚|只|条|声|句|段|场|份|瓶|盒|碗|斤|两|寸|尺|里|亩|趟|回|番|口|双|副|套|卷)/gu) || []
+}
+
+const CN_DIGIT_MAP = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 }
+function normalizeQuantityToken(token = '') {
+  const clean = String(token).trim()
+  const unitStripped = clean.replace(/(?:点(?:半)?|小时|分钟|秒|次|遍|下|元|块|步|米|层|楼|天|岁|年|月|周|日|颗|个|根|把|张|件|枚|只|条|声|句|段|场|份|瓶|盒|碗|斤|寸|尺|里|亩|趟|回|番|口|双|副|套|卷)$/u, '')
+  if (/^\d+(?:\.\d+)?$/u.test(unitStripped)) return unitStripped
+  if (Object.hasOwn(CN_DIGIT_MAP, unitStripped)) return String(CN_DIGIT_MAP[unitStripped])
+  if (/^十[一二三四五六七八九]$/u.test(unitStripped)) return String(10 + CN_DIGIT_MAP[unitStripped[1]])
+  if (/^[二三四五六七八九]十[一二三四五六七八九]?$/u.test(unitStripped)) {
+    return String(CN_DIGIT_MAP[unitStripped[0]] * 10 + (unitStripped[2] ? CN_DIGIT_MAP[unitStripped[2]] : 0))
+  }
+  return unitStripped || clean
+}
+
+const EPHEMERAL_DURATION_QTY_RE = /^(?:[一二三两半几\d]+(?:秒|毫秒|秒钟|瞬间|刹那|会儿)|(?:半|一)(?:寸|毫|拍|缕|截|点|丝|抹|阵|股|层|下|句|个|天|遍|番|回|条|道|只|颗|块|片)|几[\u4e00-\u9fff]{1,2}|分毫)$/u
+const COLLOQUIAL_MICRO_ACTION_QTY_RE = /^(?:[一二两半](?:眼|声|下|步|寸|口|番|回|阵|丝|抹|股|点|截|缕|会儿|遍)|(?:半|一)(?:天|句|层|个)|一(?:颗|只|根|把|张|件|条|道|块|片|份|盒|瓶)|几[\u4e00-\u9fff]{1,2}|1(?:眼|声|下|步|口))$/u
+const STRICT_ROLE_ENTITY_RE = /(?:[\u4e00-\u9fff](?:叔|婶|哥|姐|爷|奶|爸|妈|爹|娘|师父|师傅|医生|主任|队长|老板|先生|女士|老师|教授|经理)|丈夫|妻子|老婆|老公|儿子|女儿|父亲|母亲|师兄|师姐|师弟|师妹)/gu
+
+const NEGATION_RE = /绝对不|绝不|绝非|没有|并未|从未|未曾|不能|不得|并非|不是|不会|不要|不可|毫无|无须|无需|休想|没|不|未|别|莫|勿/gu
+
+function negationSignals(text) {
+  return (String(text || '').match(NEGATION_RE) || []).join('\n')
 }
 
 function narrationSignals(text) {
   return [
     ...(text.match(/“[^”]*”|「[^」]*」|『[^』]*』/gu) || []),
     ...quantities(text),
-    ...(text.match(/没有|并未|从未|未曾|不能|不得|没|不|未/gu) || []),
+    negationSignals(text),
   ].join('\n')
 }
 
-export function applyProseCuts(manuscript, proposed, { minimum = 0, protectedText = [] } = {}) {
+const SAFE_NARRATION_MODIFIER_TOKEN = '(?:惨白刺眼|惨白|刺眼|发涩|低沉|冰冷|森冷|阴冷|幽暗|昏暗|刺骨|死寂|沉重|压抑|诡异|莫名|淡淡|浓重|微弱|细碎|轻微|隐约|隐隐|微微|缓缓|轻轻|悄悄|默默|慢慢|渐渐|静静|死死|紧紧|狠狠|重重|急急|下意识|不由自主|不由得|不禁|仿佛|宛如|似乎|好像|略显|显得有些|有些许|一丝丝|一丝|一抹|一阵|格外|极其|极为|十分|非常|难以言喻|令人窒息|不由分说)'
+const SAFE_NARRATION_MODIFIER_RE = new RegExp(`^(?:${SAFE_NARRATION_MODIFIER_TOKEN}[的地]?)+$`, 'u')
+
+function extractDeletedSpans(original, replacement) {
+  const n = original.length, m = replacement.length
+  if (m >= n) return null
+  const INF = 1e9
+  const stride = (m + 1) * 2
+  const dp = new Int32Array((n + 1) * stride).fill(INF)
+  const parent = new Int8Array((n + 1) * stride)
+  dp[0] = 0
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j <= m; j++) {
+      for (let st = 0; st < 2; st++) {
+        const cur = dp[i * stride + j * 2 + st]
+        if (cur >= INF) continue
+        const delCost = cur + (st === 0 ? 1 : 0)
+        const delIdx = (i + 1) * stride + j * 2 + 1
+        if (delCost < dp[delIdx]) {
+          dp[delIdx] = delCost
+          parent[delIdx] = st
+        }
+        if (j < m && original[i] === replacement[j]) {
+          const matchIdx = (i + 1) * stride + (j + 1) * 2 + 0
+          if (cur < dp[matchIdx]) {
+            dp[matchIdx] = cur
+            parent[matchIdx] = st + 2
+          }
+        }
+      }
+    }
+  }
+  const endState = dp[n * stride + m * 2 + 0] <= dp[n * stride + m * 2 + 1] ? 0 : 1
+  if (dp[n * stride + m * 2 + endState] >= INF) return null
+  const deleted = new Uint8Array(n)
+  let i = n, j = m, st = endState
+  while (i > 0) {
+    const code = parent[i * stride + j * 2 + st]
+    if (code >= 2) {
+      st = code - 2
+      i--
+      j--
+    } else {
+      deleted[i - 1] = 1
+      st = code
+      i--
+    }
+  }
+  const spans = []
+  let start = -1
+  for (let k = 0; k <= n; k++) {
+    if (k < n && deleted[k]) {
+      if (start === -1) start = k
+    } else if (start !== -1) {
+      spans.push(original.slice(start, k))
+      start = -1
+    }
+  }
+  return spans
+}
+
+function isPureModifierNarrationCut(original, replacement) {
+  const spans = extractDeletedSpans(original, replacement)
+  if (!spans || !spans.length || spans.length > 4) return false
+  return spans.every(span => SAFE_NARRATION_MODIFIER_RE.test(span))
+}
+
+function splitDialogueSentences(quoted = '') {
+  const inner = quoted.slice(1, -1).trim()
+  if (!inner) return []
+  return (inner.match(/[^。！？…]+[。！？…]*/gu) || [inner]).map(s => s.trim()).filter(Boolean)
+}
+
+function isWholeSentenceSubset(originalQuoted, replacementQuoted) {
+  const origSents = splitDialogueSentences(originalQuoted)
+  const nextSents = splitDialogueSentences(replacementQuoted)
+  if (!nextSents.length || nextSents.length >= origSents.length) return false
+  let cursor = 0
+  for (const sent of nextSents) {
+    const found = origSents.indexOf(sent, cursor)
+    if (found === -1) return false
+    cursor = found + 1
+  }
+  return true
+}
+
+const ENTITY_MENTION_RE = /(?:(?:老|小|大|阿)[\u4e00-\u9fff]|[\u4e00-\u9fff](?:叔|婶|哥|姐|爷|奶|爸|妈|爹|娘|师父|师傅|医生|主任|队长|老板|先生|女士|同学|老师|教授|经理)|丈夫|妻子|老婆|老公|儿子|女儿|父亲|母亲|兄弟|姐妹|朋友|师兄|师姐|师弟|师妹)/gu
+const PRONOUN_RE = /我|你|他|她|它|咱们|大家|对方/u
+const PRONOUN_GLOBAL_RE = /我|你|他|她|它|咱们|大家|对方/gu
+const DIRECTIONAL_EVENT_RE = /[把将被给向朝对替帮]|交给|递给|还给|送给|借给|卖给|杀|打|推|拉|追|问|答|告诉|答应|背叛|救|放走|离开|走进|走出|走向|回到|抵达|出发/u
+const ADJACENT_EXPLANATORY_RE = /^(?:把|将)[^，。！？]{1,6}(?:遮|盖|挡|捂|掩|罩|映|照|衬|染|裹)得[\u4e00-\u9fff]{2,6}$/u
+const STATIC_RESTATEMENT_RE = /^([\u3400-\u4dbf\u4e00-\u9fff]{2,10}?)(?:仍旧|仍然|依旧|依然|还是)(挂|留|贴|停|躺|摆|放|立|嵌|锁|关|开|亮|灭|沾|写|印)(?:在|着|于)([\u3400-\u4dbf\u4e00-\u9fff]{0,10})$/u
+const STRICT_LOC_POS_RE = /[内外里下前后左右东西南北旁底顶中间]/u
+const CONFLICT_LOC_POS_RE = /[里外内下前后底旁左右]/u
+
+const HIGH_RISK_ANTONYM_PAIRS = [
+  ['毒药', '解药'], ['有毒', '无毒'], ['真品', '赝品'], ['真的', '假的'],
+  ['活着', '死了'], ['活下来', '死掉'], ['有罪', '无罪'], ['同意', '拒绝'],
+  ['答应', '拒绝'], ['门内', '门外'], ['屋里', '屋外'], ['买下', '卖掉'],
+  ['借来', '还给'], ['背叛', '效忠'], ['救了', '杀了'], ['杀人', '救人'],
+  ['非法', '合法'],
+]
+
+const FULL_CHAPTER_FATAL_ANTONYMS = [
+  ['毒药', '解药'], ['有毒', '无毒'], ['真品', '赝品'],
+  ['有罪', '无罪'], ['背叛', '效忠'], ['非法', '合法'],
+]
+
+const CORE_FACT_NEGATION_RE = /(?:绝对不|绝不|没有|并未|从未|未曾|不能|不得|并非|不是|不会|不要|没|不|未)(?:杀|死|偷|抢|骗|卖|买|给|交|去|来|开|关|签|认|说|动|接|住|要|背叛|泄露|暴露|承认|答应)/gu
+
+function extractEntityMentions(text = '') {
+  return [...new Set(String(text || '').match(ENTITY_MENTION_RE) || [])]
+}
+
+function extractNamedArtifacts(text = '') {
+  return [...new Set(String(text || '').match(/《[^》]{1,24}》|【[^】]{1,24}】/gu) || [])]
+}
+
+function stripEdgePunct(text = '') {
+  return String(text || '').trim().replace(/^[，,；;：:。！？!?…\s“‘「『]+|[，,；;：:。！？!?…\s”’」』]+$/gu, '')
+}
+
+function sharedHanBigrams(a = '', b = '') {
+  const cleanA = String(a).replace(/[^\u3400-\u4dbf\u4e00-\u9fff]/gu, '')
+  const cleanB = String(b).replace(/[^\u3400-\u4dbf\u4e00-\u9fff]/gu, '')
+  if (cleanA.length < 2 || cleanB.length < 2) return 0
+  const gramsB = new Set()
+  for (let i = 0; i < cleanB.length - 1; i++) gramsB.add(cleanB.slice(i, i + 2))
+  let shared = 0
+  const seen = new Set()
+  for (let i = 0; i < cleanA.length - 1; i++) {
+    const g = cleanA.slice(i, i + 2)
+    if (!seen.has(g) && gramsB.has(g)) {
+      seen.add(g)
+      shared++
+    }
+  }
+  return shared
+}
+
+function blockAiRisk(text = '') {
+  const paras = String(text || '').split(/\n+/).map(p => p.trim()).filter(Boolean)
+  return paras.reduce((sum, p, i) => sum + scoreParagraphAiSignals(p, i, paras).risk, 0)
+}
+
+// Classify a proposed de-AI rewrite into:
+// - 'reject': semantic inversion, hallucinated numbers, or broken structure (dropped completely)
+// - 'auto': strictly fact-preserving and lowers/keeps AI risk (applied directly during generation)
+// - 'suggest': structurally valid minor omission requiring author confirmation
+function classifyDeaiRewrite(original, cleanReplacement) {
+  // 1. Block antonym polarity swaps (e.g. 毒药 -> 解药, 门内 -> 门外)
+  for (const [left, right] of HIGH_RISK_ANTONYM_PAIRS) {
+    if (original.includes(left) && !original.includes(right) && !cleanReplacement.includes(left) && cleanReplacement.includes(right)) {
+      return 'reject'
+    }
+    if (original.includes(right) && !original.includes(left) && !cleanReplacement.includes(right) && cleanReplacement.includes(left)) {
+      return 'reject'
+    }
+  }
+
+  // 2. Block hallucinated new numbers (allow Arabic <-> Chinese equivalence and colloquial micro-action beats like "看了两眼/递了半寸")
+  const origQtyRaw = quantities(original)
+  const nextQtyRaw = quantities(cleanReplacement)
+  const origQtyNorm = new Set(origQtyRaw.map(normalizeQuantityToken))
+  const origRawSet = new Set(origQtyRaw)
+  if (nextQtyRaw.some(q => !COLLOQUIAL_MICRO_ACTION_QTY_RE.test(q) && !origRawSet.has(q) && !origQtyNorm.has(normalizeQuantityToken(q)))) {
+    return 'reject'
+  }
+
+  // 3. Block core event negation polarity flip (e.g. "没有杀人" -> "杀了人")
+  const origCoreNegs = original.match(CORE_FACT_NEGATION_RE) || []
+  const origAnyNeg = NEGATION_RE.test(original)
+  NEGATION_RE.lastIndex = 0
+  const nextAnyNeg = NEGATION_RE.test(cleanReplacement)
+  NEGATION_RE.lastIndex = 0
+  if (origCoreNegs.length > 0 && !nextAnyNeg) {
+    return 'reject'
+  }
+  for (const negPhrase of origCoreNegs) {
+    const bareVerb = negPhrase.replace(/^(?:绝对不|绝不|没有|并未|从未|未曾|不能|不得|并非|不是|不会|不要|没|不|未)/u, '')
+    if (bareVerb && cleanReplacement.includes(bareVerb) && !nextAnyNeg) {
+      return 'reject'
+    }
+  }
+
+  // 4. Block introducing brand-new named artifacts or stranger role titles
+  const origArtifacts = extractNamedArtifacts(original)
+  const nextArtifacts = extractNamedArtifacts(cleanReplacement)
+  if (nextArtifacts.some(a => !origArtifacts.includes(a))) return 'reject'
+  const origRoles = [...new Set(String(original || '').match(STRICT_ROLE_ENTITY_RE) || [])]
+  const nextRoles = [...new Set(String(cleanReplacement || '').match(STRICT_ROLE_ENTITY_RE) || [])]
+  if (nextRoles.some(r => !origRoles.includes(r))) return 'suggest'
+
+  // 5. Check whether all substantive facts are preserved for automatic in-generation application
+  if (origArtifacts.some(a => !cleanReplacement.includes(a))) return 'suggest'
+  if (origRoles.length > 0 && origRoles.every(r => !cleanReplacement.includes(r)) && !PRONOUN_RE.test(cleanReplacement)) {
+    return 'suggest'
+  }
+  // Every non-ephemeral quantity in original (prices, ages, counts, rooms; excluding AI clichés like "宕机三秒/一丝/一毫秒") must survive
+  const nextQtyNorm = new Set(nextQtyRaw.map(normalizeQuantityToken))
+  const substantiveOrigQty = origQtyRaw.filter(q => !EPHEMERAL_DURATION_QTY_RE.test(q))
+  if (substantiveOrigQty.some(q => !cleanReplacement.includes(q) && !nextQtyNorm.has(normalizeQuantityToken(q)))) {
+    return 'suggest'
+  }
+  if (origAnyNeg && !nextAnyNeg) return 'suggest'
+  if (sharedHanBigrams(original, cleanReplacement) < 2) return 'suggest'
+
+  // Must not worsen AI fingerprint risk
+  if (blockAiRisk(cleanReplacement) > blockAiRisk(original) + 0.4) return 'suggest'
+
+  return 'auto'
+}
+
+function isProvablySafeAutoCut(remove, evidence, { adjacentClause }) {
+  const cleanRemove = stripEdgePunct(remove)
+  const cleanEvidence = stripEdgePunct(evidence)
+  if (cleanRemove.length >= 4 && cleanEvidence.includes(cleanRemove)) return true
+  if (adjacentClause) {
+    if (ADJACENT_EXPLANATORY_RE.test(cleanRemove) && !PRONOUN_RE.test(cleanRemove) && !/[了过在藏放挂摆留躺立停]/u.test(cleanRemove)) {
+      return true
+    }
+  }
+  const staticMatch = cleanRemove.match(STATIC_RESTATEMENT_RE)
+  if (staticMatch && !DIRECTIONAL_EVENT_RE.test(cleanRemove)) {
+    const [, subject, stateVerb, location] = staticMatch
+    if (!cleanEvidence.includes(subject) || !cleanEvidence.includes(stateVerb)) return false
+    const removedPronouns = [...new Set(cleanRemove.match(PRONOUN_GLOBAL_RE) || [])]
+    const evidencePronouns = [...new Set(cleanEvidence.match(PRONOUN_GLOBAL_RE) || [])]
+    if (removedPronouns.some(p => !evidencePronouns.includes(p))) return false
+    if (location) {
+      if (STRICT_LOC_POS_RE.test(location)) {
+        if (!cleanEvidence.includes(location)) return false
+      } else if (location.endsWith('上') && location.length >= 2) {
+        const locCore = location.slice(0, -1)
+        const escapedCore = locCore.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        if (!cleanEvidence.includes(locCore) || !cleanEvidence.includes('上')) return false
+        if (new RegExp(`${escapedCore}${CONFLICT_LOC_POS_RE.source}`, 'u').test(cleanEvidence)) return false
+      } else if (!cleanEvidence.includes(location)) {
+        return false
+      }
+    }
+    return sharedHanBigrams(cleanRemove, cleanEvidence) >= 2
+  }
+  return false
+}
+
+function verifyFullManuscriptPolish(original, candidateRaw, { minimum = 0, maximum = 0, protectedText = [] } = {}) {
+  if (typeof candidateRaw !== 'string' || !candidateRaw.trim()) return null
+  const clean = candidateRaw.trim().replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n')
+  if (clean === original.trim()) return null
+  if (/```|\{\s*"manuscript"\s*:|“\s*”|「\s*」|『\s*』/u.test(clean)) return null
+  if (quoteBalance(clean) !== 0) return null
+
+  // 1. All author-protected passages (including exact-boundary closing line) must survive verbatim
+  for (const prot of protectedText) {
+    if (prot && !clean.includes(prot)) return null
+  }
+
+  // 2. Block substantive plot/verdict antonym polarity inversions across the chapter
+  for (const [left, right] of FULL_CHAPTER_FATAL_ANTONYMS) {
+    if (original.includes(left) && !original.includes(right) && !clean.includes(left) && clean.includes(right)) return null
+    if (original.includes(right) && !original.includes(left) && !clean.includes(right) && clean.includes(left)) return null
+  }
+
+  // 3. Preserve named artifacts/documents (《...》 / 【...】) and block hallucinated ones
+  const origArtifacts = extractNamedArtifacts(original)
+  const nextArtifacts = extractNamedArtifacts(clean)
+  if (origArtifacts.some(a => !clean.includes(a))) return null
+  if (nextArtifacts.some(a => !origArtifacts.includes(a))) return null
+
+  // 4. Length bounds check
+  const origChars = manuscriptCharacterCount(original)
+  const nextChars = manuscriptCharacterCount(clean)
+  const floorChars = minimum > 0 ? Math.min(origChars, Math.floor(minimum * 0.92)) : Math.floor(origChars * 0.72)
+  const ceilChars = maximum > 0 ? Math.max(origChars, Math.ceil(maximum * 1.08)) : Math.ceil(origChars * 1.55)
+  if (nextChars < floorChars || nextChars > ceilChars) return null
+  if (sharedHanBigrams(original, clean) < Math.min(12, Math.floor(origChars * 0.08))) return null
+
+  // 5. Must improve (or preserve >= target) human authorship score
+  const beforeAuth = estimateHumanAuthorship(original)
+  const afterAuth = estimateHumanAuthorship(clean)
+  if (afterAuth.humanRatio < beforeAuth.humanRatio && !afterAuth.passed) return null
+
+  return clean
+}
+
+export function applyProseCuts(manuscript, proposed, { minimum = 0, maximum = 0, protectedText = [] } = {}) {
+  if (typeof proposed?.polishedManuscript === 'string' && proposed.polishedManuscript.trim()) {
+    const verifiedFull = verifyFullManuscriptPolish(manuscript, proposed.polishedManuscript, { minimum, maximum, protectedText })
+    if (verifiedFull) {
+      return {
+        manuscript: verifiedFull,
+        cuts: [],
+        fullPolishApplied: true,
+      }
+    }
+  }
   const chosen = []
   const end = manuscript.trimEnd().length
   const closingSentence = manuscript.slice(0, end).match(/[^。！？\n]+[。！？…]+[”’」』]*$/u)?.[0]
@@ -117,14 +510,51 @@ export function applyProseCuts(manuscript, proposed, { minimum = 0, protectedTex
     return spans
   })
   const safeRange = range => range.start >= 0 && range.end <= closingStart && !protectedRanges.some(p => overlaps(range, p))
+  const safeDeaiRange = range => range.start >= 0 && range.end <= end && !protectedRanges.some(p => overlaps(range, p))
   const fits = cutChars => cutChars > 0 && remaining - cutChars >= Math.min(baseline, minimum)
+  const fitsDelta = deltaChars => remaining + deltaChars >= Math.min(baseline, minimum)
+
+  const deaiRewrites = []
+  const suggestedDeaiRewrites = []
+  for (const item of Array.isArray(proposed?.deaiRewrites) ? proposed.deaiRewrites.slice(0, 24) : []) {
+    const { original, replacement, keep } = item || {}
+    if (typeof original !== 'string' || typeof replacement !== 'string' || !original.trim() || !replacement.trim()) continue
+    const cleanOriginal = original.trim().replace(/\r\n/g, '\n')
+    if (cleanOriginal.length > 760 || cleanOriginal.split(/\n+/).length > 4) continue
+    const cleanReplacement = replacement.trim().replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n')
+    if (cleanReplacement === cleanOriginal || cleanReplacement.split(/\n+/).length > 4) continue
+    if (!/[。！？…”’」』】]$/u.test(cleanReplacement) || quoteBalance(cleanReplacement) !== 0) continue
+    if (!Array.isArray(keep) || !keep.length || keep.length > 3 || keep.some(anchor =>
+      typeof anchor !== 'string' || manuscriptCharacterCount(anchor) < 2 || !cleanOriginal.includes(anchor) || !cleanReplacement.includes(anchor))) continue
+    const start = manuscript.indexOf(cleanOriginal)
+    if (start < 0 || manuscript.indexOf(cleanOriginal, start + 1) >= 0) continue
+    const range = { start, end: start + cleanOriginal.length }
+    if (!safeDeaiRange(range) || chosen.some(c => overlaps(range, c))) continue
+    if ((start > 0 && !/[\r\n]/u.test(manuscript[start - 1])) || (range.end < manuscript.length && !/[\r\n]/u.test(manuscript[range.end] || ''))) continue
+    const origChars = manuscriptCharacterCount(cleanOriginal)
+    const nextChars = manuscriptCharacterCount(cleanReplacement)
+    if (nextChars < Math.max(4, Math.floor(origChars * 0.28)) || nextChars > Math.ceil(origChars * 1.55)) continue
+
+    const verdict = classifyDeaiRewrite(cleanOriginal, cleanReplacement)
+    if (verdict === 'reject') continue
+    if (verdict === 'auto' && fitsDelta(nextChars - origChars)) {
+      chosen.push({ ...range, replacement: cleanReplacement })
+      remaining += (nextChars - origChars)
+      deaiRewrites.push({ original: cleanOriginal, replacement: cleanReplacement, keep })
+    } else {
+      suggestedDeaiRewrites.push({ original: cleanOriginal, replacement: cleanReplacement, keep, requiresConfirmation: true })
+    }
+  }
+
   const dialogueEdits = []
-  for (const item of Array.isArray(proposed?.dialogueEdits) ? proposed.dialogueEdits.slice(0, 2) : []) {
+  for (const item of Array.isArray(proposed?.dialogueEdits) ? proposed.dialogueEdits.slice(0, 4) : []) {
     const { original, replacement, keep } = item || {}
     if (![original, replacement, keep].every(value => typeof value === 'string' && value && !/[\r\n]/u.test(value))) continue
     if (!/^“[^“”]{50,380}”$/u.test(original) || !/^“[^“”]+”$/u.test(replacement) || keep.length < 6 ||
         !original.includes(keep) || !replacement.includes(keep)) continue
-    if (!isSubsequence(original, replacement)) continue
+    if (!isWholeSentenceSubset(original, replacement)) continue
+    if (quantities(original).join('\n') !== quantities(replacement).join('\n')) continue
+    if (negationSignals(original) !== negationSignals(replacement)) continue
     const start = manuscript.indexOf(original)
     const range = { start, end: start + original.length }
     if (!safeRange(range) || manuscript.indexOf(original, start + 1) >= 0 || chosen.some(c => overlaps(range, c))) continue
@@ -134,8 +564,10 @@ export function applyProseCuts(manuscript, proposed, { minimum = 0, protectedTex
     remaining -= cutChars
     dialogueEdits.push({ original, replacement, keep })
   }
+
   const narrationEdits = []
-  for (const item of Array.isArray(proposed?.narrationEdits) ? proposed.narrationEdits.slice(0, 2) : []) {
+  const suggestedNarrationEdits = []
+  for (const item of Array.isArray(proposed?.narrationEdits) ? proposed.narrationEdits.slice(0, 8) : []) {
     const { original, replacement, keep } = item || {}
     if (![original, replacement].every(value => typeof value === 'string' && value && !/[\r\n]/u.test(value))) continue
     if (original.length > 500 || !/[。！？…][”’」』]*$/u.test(replacement) || quoteBalance(replacement) !== quoteBalance(original)) continue
@@ -148,12 +580,18 @@ export function applyProseCuts(manuscript, proposed, { minimum = 0, protectedTex
     if ((start > 0 && !/[\r\n]/u.test(manuscript[start - 1])) || !/[\r\n]/u.test(manuscript[range.end] || '')) continue
     const cutChars = manuscriptCharacterCount(original) - manuscriptCharacterCount(replacement)
     if (cutChars < 5 || !fits(cutChars)) continue
+    if (!isPureModifierNarrationCut(original, replacement)) {
+      suggestedNarrationEdits.push({ original, replacement, keep, requiresConfirmation: true, reason: 'non_modifier_narration_cut' })
+      continue
+    }
     chosen.push({ ...range, replacement })
     remaining -= cutChars
     narrationEdits.push({ original, replacement, keep })
   }
+
   const cuts = []
-  for (const item of Array.isArray(proposed?.cuts) ? proposed.cuts.slice(0, 3) : []) {
+  const suggestedCuts = []
+  for (const item of Array.isArray(proposed?.cuts) ? proposed.cuts.slice(0, 8) : []) {
     const remove = typeof item?.remove === 'string' ? item.remove.trim() : ''
     const evidence = typeof item?.evidence === 'string' ? item.evidence.trim() : ''
     if (!remove || remove.length > 210 || evidence.length < 8 || /[\r\n]/u.test(remove + evidence)) continue
@@ -167,24 +605,245 @@ export function applyProseCuts(manuscript, proposed, { minimum = 0, protectedTex
     if (!leadingClause && !trailingClause) continue
     const confirmedQuantities = quantities(evidence)
     if (quantities(remove).some(quantity => !confirmedQuantities.includes(quantity))) continue
+    const confirmedNegations = negationSignals(evidence).split('\n').filter(Boolean)
+    const removedNegations = negationSignals(remove).split('\n').filter(Boolean)
+    if (removedNegations.some(neg => !confirmedNegations.includes(neg))) continue
+    const removedEntities = extractEntityMentions(remove)
+    const evidenceEntities = extractEntityMentions(evidence)
+    if (removedEntities.some(entity => !evidenceEntities.includes(entity))) continue
     const proofStart = manuscript.indexOf(evidence)
     const proof = { start: proofStart, end: proofStart + evidence.length }
     if (proofStart < 0 || overlaps(range, proof)) continue
+    const adjacentClause = leadingClause && proof.end === range.start
+    if (!adjacentClause && sharedHanBigrams(remove, evidence) < 2) continue
     if (chosen.some(c => overlaps(range, c) || (c.proof && overlaps(range, c.proof)) || overlaps(proof, c))) continue
     const cutChars = manuscriptCharacterCount(remove)
     if (!fits(cutChars)) continue
+    if (!isProvablySafeAutoCut(remove, evidence, { adjacentClause })) {
+      suggestedCuts.push({ remove, evidence, requiresConfirmation: true, reason: 'unverified_event_equivalence' })
+      continue
+    }
     chosen.push({ ...range, proof, replacement: '' })
     remaining -= cutChars
     cuts.push({ remove, evidence })
   }
-  if (!chosen.length) return { manuscript, cuts: [] }
+
+  const activeSuggestions = (targetText) => suggestedDeaiRewrites.filter(s => {
+    const idx = targetText.indexOf(s.original)
+    return idx >= 0 && targetText.indexOf(s.original, idx + 1) < 0
+  })
+  const activeNarrationSuggestions = (targetText) => suggestedNarrationEdits.filter(s => {
+    const idx = targetText.indexOf(s.original)
+    return idx >= 0 && targetText.indexOf(s.original, idx + 1) < 0
+  })
+  const activeSuggestedCuts = (targetText) => suggestedCuts.filter(s => {
+    const rIdx = targetText.indexOf(s.remove)
+    const eIdx = targetText.indexOf(s.evidence)
+    return rIdx >= 0 && targetText.indexOf(s.remove, rIdx + 1) < 0 && eIdx >= 0 &&
+      !overlaps({ start: rIdx, end: rIdx + s.remove.length }, { start: eIdx, end: eIdx + s.evidence.length })
+  })
+
+  if (!chosen.length) {
+    const valid = activeSuggestions(manuscript)
+    const validCuts = activeSuggestedCuts(manuscript)
+    const validNarration = activeNarrationSuggestions(manuscript)
+    return {
+      manuscript,
+      cuts: [],
+      ...(valid.length && { suggestedDeaiRewrites: valid }),
+      ...(validCuts.length && { suggestedCuts: validCuts }),
+      ...(validNarration.length && { suggestedNarrationEdits: validNarration }),
+    }
+  }
+
   let refined = manuscript
   for (const c of chosen.sort((a, b) => b.start - a.start)) {
     const left = refined.slice(0, c.start), right = refined.slice(c.end)
     refined = !c.replacement && left.endsWith('\n\n') && right.startsWith('\n\n') ? left + right.slice(2) : left + c.replacement + right
   }
   refined = refined.trim()
-  if (/“\s*”|「\s*」|『\s*』/u.test(refined) || quoteBalance(refined) !== quoteBalance(manuscript))
-    return { manuscript, cuts: [] }
-  return { manuscript: refined, cuts, ...(dialogueEdits.length && { dialogueEdits }), ...(narrationEdits.length && { narrationEdits }) }
+  if (/“\s*”|「\s*」|『\s*』/u.test(refined) || quoteBalance(refined) !== quoteBalance(manuscript)) {
+    const valid = activeSuggestions(manuscript)
+    const validCuts = activeSuggestedCuts(manuscript)
+    const validNarration = activeNarrationSuggestions(manuscript)
+    return {
+      manuscript,
+      cuts: [],
+      ...(valid.length && { suggestedDeaiRewrites: valid }),
+      ...(validCuts.length && { suggestedCuts: validCuts }),
+      ...(validNarration.length && { suggestedNarrationEdits: validNarration }),
+    }
+  }
+  const valid = activeSuggestions(refined)
+  const validCuts = activeSuggestedCuts(refined)
+  const validNarration = activeNarrationSuggestions(refined)
+  return {
+    manuscript: refined,
+    cuts,
+    ...(deaiRewrites.length && { deaiRewrites }),
+    ...(valid.length && { suggestedDeaiRewrites: valid }),
+    ...(validCuts.length && { suggestedCuts: validCuts }),
+    ...(validNarration.length && { suggestedNarrationEdits: validNarration }),
+    ...(dialogueEdits.length && { dialogueEdits }),
+    ...(narrationEdits.length && { narrationEdits }),
+  }
+}
+
+function addUsage(total, delta) {
+  if (!delta || typeof delta !== 'object') return total
+  const out = { ...total }
+  for (const [k, v] of Object.entries(delta)) {
+    if (typeof v === 'number' && Number.isFinite(v)) out[k] = (out[k] || 0) + v
+  }
+  return out
+}
+
+// Run up to 2 synchronous in-generation polish passes until the output manuscript
+// reaches >= targetHumanRatio (default 80%) or no actionable hotspots remain.
+export async function polishManuscriptToHumanTarget({
+  manuscript,
+  polishConfig = {},
+  invokePolish,
+  maxPasses = 2,
+}) {
+  const before = manuscriptCharacterCount(manuscript)
+  const { minimum = 0, maximum = 0, targetHumanRatio = HUMAN_AUTHORSHIP_TARGET } = polishConfig
+  const fpBefore = analyzeProseFingerprints(manuscript)
+  const authBefore = estimateHumanAuthorship(manuscript, { target: targetHumanRatio, fingerprintReport: fpBefore })
+  const overLimit = maximum > 0 && before > maximum
+  const hasTargets = fpBefore.hotspots.length > 0 || !authBefore.passed || overLimit
+
+  if (before <= minimum && !hasTargets) {
+    return {
+      manuscript,
+      prosePolish: {
+        status: 'draft_kept',
+        cuts: [],
+        before,
+        after: before,
+        ...(maximum > 0 && { minimum, maximum, overBy: Math.max(0, before - maximum) }),
+        humanAuthorship: {
+          before: authBefore.humanRatio,
+          after: authBefore.humanRatio,
+          target: targetHumanRatio,
+          passed: authBefore.passed,
+          passes: 0,
+        },
+      },
+    }
+  }
+
+  let current = manuscript
+  let curFp = fpBefore
+  let curAuth = authBefore
+  let passes = 0
+  let usage = {}
+  const allCuts = []
+  const allDeai = []
+  const allDialogue = []
+  const allNarration = []
+  let lastSuggestedDeai = []
+  let lastSuggestedCuts = []
+  let lastSuggestedNarration = []
+
+  for (let pass = 1; pass <= maxPasses; pass++) {
+    const usePlainWhole = pass === 1
+      && ((curAuth?.humanRatio ?? 1) < 0.65 || ((curAuth?.aiRatio ?? 0) >= 0.35 && curFp.hotspots.length >= 6))
+      && manuscriptCharacterCount(current) >= 400
+    const messages = proseCutMessages({
+      manuscript: current,
+      ...polishConfig,
+      targetHumanRatio,
+      fingerprintReport: curFp,
+      authorshipReport: curAuth,
+      pass,
+      plainTextWholePolish: usePlainWhole,
+    })
+    const reply = await invokePolish({
+      messages,
+      schema: usePlainWhole ? undefined : PROSE_CUT_SCHEMA,
+      pass,
+      plainTextWholePolish: usePlainWhole,
+    })
+    const hasPolishShape = obj => Boolean(obj && typeof obj === 'object' && (
+      typeof obj.polishedManuscript === 'string' ||
+      ['cuts', 'deaiRewrites', 'dialogueEdits', 'narrationEdits'].some(key => Array.isArray(obj[key]))
+    ))
+    let proposed = hasPolishShape(reply?.structuredOutput) ? reply.structuredOutput : null
+    if (!proposed && typeof (reply?.content || reply?.text) === 'string') {
+      const rawText = String(reply.content || reply.text).trim().replace(/^```(?:json|text|markdown)?\s*|\s*```$/giu, '').trim()
+      if (rawText.startsWith('{') && rawText.endsWith('}')) {
+        try { proposed = JSON.parse(rawText) } catch {}
+      }
+      if (!proposed && rawText) {
+        proposed = { cuts: [], polishedManuscript: rawText }
+      }
+    }
+    const hasFullPolish = typeof proposed?.polishedManuscript === 'string' && proposed.polishedManuscript.trim().length > 0
+    if (!hasFullPolish && !['cuts', 'deaiRewrites', 'dialogueEdits', 'narrationEdits'].some(key => Array.isArray(proposed?.[key]))) {
+      if (pass === 1) throw new Error('正文精修未返回删减或去AI改写建议')
+      break
+    }
+    passes++
+    usage = addUsage(usage, reply?.usage)
+    const revised = applyProseCuts(current, proposed, polishConfig)
+    allCuts.push(...(revised.cuts || []))
+    allDeai.push(...(revised.deaiRewrites || []))
+    allDialogue.push(...(revised.dialogueEdits || []))
+    allNarration.push(...(revised.narrationEdits || []))
+    lastSuggestedDeai = revised.suggestedDeaiRewrites || []
+    lastSuggestedCuts = revised.suggestedCuts || []
+    lastSuggestedNarration = revised.suggestedNarrationEdits || []
+
+    const changed = revised.manuscript !== current
+    current = revised.manuscript
+    if (changed) {
+      curFp = analyzeProseFingerprints(current)
+      curAuth = estimateHumanAuthorship(current, { target: targetHumanRatio, fingerprintReport: curFp })
+    }
+    // Stop once >= 80% human authorship is achieved (and not severely over budget), or if this pass made no changes
+    const stillOver = maximum > 0 && manuscriptCharacterCount(current) > maximum
+    if ((curAuth.passed && !stillOver) || !changed || (!curFp.hotspots.length && curAuth.passed)) {
+      break
+    }
+  }
+
+  const after = manuscriptCharacterCount(current)
+  const hasPendingSuggestions = Boolean(
+    lastSuggestedDeai.length || lastSuggestedCuts.length || lastSuggestedNarration.length,
+  )
+  const status = current !== manuscript
+    ? 'applied'
+    : (hasPendingSuggestions ? 'suggestions_only' : 'no_changes')
+
+  return {
+    manuscript: current,
+    prosePolish: {
+      status,
+      cuts: allCuts,
+      ...(allDeai.length && { deaiRewrites: allDeai }),
+      ...(lastSuggestedDeai.length && { suggestedDeaiRewrites: lastSuggestedDeai }),
+      ...(lastSuggestedCuts.length && { suggestedCuts: lastSuggestedCuts }),
+      ...(lastSuggestedNarration.length && { suggestedNarrationEdits: lastSuggestedNarration }),
+      ...(allDialogue.length && { dialogueEdits: allDialogue }),
+      ...(allNarration.length && { narrationEdits: allNarration }),
+      before,
+      after,
+      ...(maximum > 0 && { minimum, maximum, overBy: Math.max(0, after - maximum) }),
+      fingerprints: {
+        before: fpBefore.metrics,
+        after: curFp.metrics,
+        hotspotsBefore: fpBefore.hotspots.length,
+        hotspotsAfter: curFp.hotspots.length,
+      },
+      humanAuthorship: {
+        before: authBefore.humanRatio,
+        after: curAuth.humanRatio,
+        target: targetHumanRatio,
+        passed: curAuth.passed,
+        passes,
+      },
+      usage,
+    },
+  }
 }

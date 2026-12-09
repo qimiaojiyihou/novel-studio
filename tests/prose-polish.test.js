@@ -1,24 +1,161 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { AgentRuntime } from '../electron/agent-runtime.js'
-import { applyProseCuts, proseCutMessages, proseLengthRange } from '../electron/prose-polish.js'
-import { GEMINI_SCENE_DRAFT_PROFILE, geminiDraftProfile } from '../electron/gemini-draft.js'
-import { checkManuscript } from '../electron/manuscript-checks.js'
+import { applyProseCuts, polishManuscriptToHumanTarget, proseCutMessages, proseLengthRange } from '../electron/prose-polish.js'
+import { GEMINI_SCENE_DRAFT_PROFILE, geminiDraftProfile, geminiProsePolishConfig, isGeminiWritingModel } from '../electron/gemini-draft.js'
+import { analyzeProseFingerprints, checkManuscript, estimateHumanAuthorship } from '../electron/manuscript-checks.js'
 
 const draft = '灯灭之前，他把铜扣贴在门上，挂好了钥匙。\n\n门外笑了一声。钥匙仍旧挂在铜扣上。他和那只眼睛隔着猫眼对视。'
 const cut = { remove: '钥匙仍旧挂在铜扣上。', evidence: '他把铜扣贴在门上，挂好了钥匙。' }
 const trimmed = draft.replace(cut.remove, '')
 
-test('初稿的整章精修只进入 Gemini 从规划起稿路径', () => {
-  const mode = { task: 'chapter', sourceMode: 'plan', provider: 'antigravity', model: 'gemini-4-neon' }
+test('初稿的整章精修覆盖 Gemini 全流程起稿，并严格隔离 Codex 与非 Gemini 路径', () => {
+  const mode = { task: 'chapter', intent: 'draft', sourceMode: 'plan', provider: 'antigravity', model: 'gemini-4-neon' }
   assert.equal(geminiDraftProfile(mode).sceneDraftProfile, GEMINI_SCENE_DRAFT_PROFILE)
   assert.equal(geminiDraftProfile(mode).excludeCurrentChapterStyleSamples, true)
-  assert.equal(geminiDraftProfile({ ...mode, sourceMode: '' }), null)
+  // 放宽后支持常规 draft（无显式 sourceMode）、4–8 场章与 3500–8000 字长章
+  assert.equal(geminiDraftProfile({ ...mode, sourceMode: '' }).sceneDraftProfile, GEMINI_SCENE_DRAFT_PROFILE)
+  assert.equal(geminiDraftProfile({ ...mode, sceneCount: 5 }).sceneDraftProfile, GEMINI_SCENE_DRAFT_PROFILE)
+  assert.equal(geminiDraftProfile({ ...mode, lengthRange: { target: 3500 } }).sceneDraftProfile, GEMINI_SCENE_DRAFT_PROFILE)
+  // Codex、非 Gemini、非起稿、局部修订、超长篇一律返回 null（零侵入）
+  assert.equal(geminiDraftProfile({ ...mode, intent: 'continue', sourceMode: '' }), null)
   assert.equal(geminiDraftProfile({ ...mode, provider: 'codex' }), null)
   assert.equal(geminiDraftProfile({ ...mode, model: 'non-gemini-model' }), null)
   assert.equal(geminiDraftProfile({ ...mode, revision: true }), null)
-  assert.equal(geminiDraftProfile({ ...mode, sceneCount: 4 }), null)
-  assert.equal(geminiDraftProfile({ ...mode, lengthRange: {target: 5000} }), null)
+  assert.equal(geminiDraftProfile({ ...mode, sceneCount: 9 }), null)
+  assert.equal(geminiDraftProfile({ ...mode, lengthRange: { target: 9000 } }), null)
+  // Antigravity 默认留空模型名（模型默认）同样识别为 Gemini；显式非 Gemini 模型不启用
+  assert.equal(geminiDraftProfile({ ...mode, model: '' }).sceneDraftProfile, GEMINI_SCENE_DRAFT_PROFILE)
+  assert.equal(isGeminiWritingModel({ provider: 'antigravity', model: '' }), true)
+  assert.equal(isGeminiWritingModel({ provider: 'openai', model: 'gemini-2.5-pro' }), true)
+  assert.equal(isGeminiWritingModel({ provider: 'codex', model: 'gpt-6.2-astra' }), false)
+  // 生成时同步精修配置覆盖起稿、重写、修复与候选修订，排除局部补丁和讨论模式
+  assert.equal(geminiProsePolishConfig({ task: 'chapter', provider: 'antigravity', model: '' })?.targetHumanRatio, 0.8)
+  assert.equal(geminiProsePolishConfig({ task: 'chapter', provider: 'openai', model: 'gemini-4-neon' })?.targetHumanRatio, 0.8)
+  assert.equal(geminiProsePolishConfig({ task: 'chapter', provider: 'antigravity', model: 'gemini-4-neon', patchSource: true }), null)
+  assert.equal(geminiProsePolishConfig({ task: 'chapter', provider: 'antigravity', model: 'gemini-4-neon', conversationMode: 'discuss' }), null)
+  assert.equal(geminiProsePolishConfig({ task: 'chapter', provider: 'codex', model: 'gpt-6.2-astra' }), null)
+})
+
+test('事实守恒的去 AI 改写（deaiRewrites）在生成时直接自动落稿，篡改事实/否定反转/编造数字被严格拦截，缺失金额降级为待确认建议', () => {
+  const opening = '傍晚六点差一刻，临江市第一人民医院心理科诊室亮着发青的日光灯，高三十八岁的林昼坐在圆凳上。'
+  const lecture = '“蹲在放血槽边上，拿手机外放看完一部凶宅片。风穿铁门挺像哭的，片子里吊死鬼从天花板倒挂下来，我看了两遍，光顾着算那两颗膨胀螺丝的吃力。按普通石膏板吊顶算，挂个成年人的自重加摆动惯性，早该连灰带板扯塌了。”'
+  const filler = '老主任捏着病历页的手停在半空。'
+  const factLine = '他递过一瓶毒药，低声说自己没有杀人。'
+  const priceLine = '林昼提着三十八块五的安神药走出门，眼底闪过一丝明显的失望。'
+  const reply = '“你说什么？”'
+  const closing = '门外笑了一声。'
+  const source = [opening, lecture, filler, reply, factLine, priceLine, closing].join('\n\n')
+
+  const report = analyzeProseFingerprints(source)
+  const kinds = report.hotspots.map(h => h.kind)
+  assert.ok(kinds.includes('opening-info-dump'))
+  assert.ok(kinds.includes('long-monologue-dialogue'))
+  assert.ok(kinds.includes('dialogue-filler-beat'))
+  assert.ok(kinds.includes('cliche-body-emotion'))
+
+  const msgs = proseCutMessages({ manuscript: source, minimum: 10, maximum: 500 })
+  assert.match(msgs[1].content, /本地体检标出的高 AI/)
+  assert.match(msgs[1].content, /long-monologue-dialogue/)
+
+  // 企图把“毒药”改“解药”或把“没有杀人”改“杀了人”被直接拒绝，绝不篡改正文也不进建议
+  const dangerous = applyProseCuts(source, {
+    cuts: [],
+    deaiRewrites: [
+      { original: factLine, replacement: '他递过一瓶解药，低声说自己杀了人。', keep: ['递过', '低声说'] },
+    ],
+  })
+  assert.equal(dangerous.manuscript, source)
+  assert.equal(dangerous.suggestedDeaiRewrites, undefined)
+
+  // 合法且守恒关键事实的去 AI 改写直接在生成阶段写入 manuscript
+  const rewritten = '“前夜我在屠宰场看了部凶宅片。”\n\n林昼抬眼看他：“吊死鬼倒挂那段，我光算那两颗膨胀螺丝够不够吃力了。”'
+  const okRes = applyProseCuts(source, {
+    cuts: [],
+    deaiRewrites: [{ original: lecture, replacement: rewritten, keep: ['膨胀螺丝', '吊死鬼'] }],
+  })
+  assert.notEqual(okRes.manuscript, source)
+  assert.ok(okRes.manuscript.includes(rewritten))
+  assert.equal(okRes.deaiRewrites.length, 1)
+  assert.equal(okRes.suggestedDeaiRewrites, undefined)
+
+  // 拦截编造新数字“五颗”
+  const hallucinated = applyProseCuts(source, {
+    cuts: [],
+    deaiRewrites: [{ original: lecture, replacement: rewritten.replace('两颗', '五颗'), keep: ['膨胀螺丝', '吊死鬼'] }],
+  })
+  assert.equal(hallucinated.manuscript, source)
+  assert.equal(hallucinated.suggestedDeaiRewrites, undefined)
+
+  // 删掉了实质金额“三十八块五”但未编造或反转时，不自动改写正文，安全降级为待作者确认建议
+  const droppedPrice = applyProseCuts(source, {
+    cuts: [],
+    deaiRewrites: [{ original: priceLine, replacement: '林昼提着安神药走出门，把药袋挂上车把。', keep: ['安神药', '走出门'] }],
+  })
+  assert.equal(droppedPrice.manuscript, source)
+  assert.equal(droppedPrice.suggestedDeaiRewrites?.length, 1)
+  assert.equal(droppedPrice.suggestedDeaiRewrites[0].requiresConfirmation, true)
+})
+
+test('首轮同步精修未达 80% 人为创作度时自动触发第二轮靶向补修，给出内容时达到 80% 以上', async () => {
+  const p1 = '下一秒，诊室里陷入了死一般的寂静，老主任手里的笔一僵，大脑罕见地宕机了三秒。'
+  const p2 = '林昼眼底闪过一丝明显的失望，维持着严肃神情，耐心地道：“医生，这药要三十八块五吗？”'
+  const p3 = '老头嘴角微抽，浑浊的眼睛死死盯着他，似笑非笑地道：“这枚铜扣不要钱。”'
+  const closing = '门外响起一声低笑。'
+  const source = [p1, p2, p3, closing].join('\n\n')
+  assert.equal(estimateHumanAuthorship(source).passed, false)
+
+  const fix1 = '圆珠笔在处方笺上顿住。老主任摘下老花镜看了他两眼。'
+  const fix2 = '林昼算了算兜里的零钱，把药单拿起来：“这药得三十八块五？”'
+  const fix3 = '老头把铁皮箱合上，将铜扣往前递了半寸：“这枚铜扣不要钱。”'
+
+  let calls = 0
+  const saved = []
+  const runtime = new AgentRuntime({
+    prepareCodexPrompt: () => ({
+      messages: [{ role: 'user', content: '写整章' }],
+      generationRecordId: 'g-two-pass',
+      agentProvider: 'antigravity',
+      model: 'gemini-4-neon',
+      prosePolish: { ending: closing, minimum: 10, targetHumanRatio: 0.8 },
+    }),
+    codexGateway: { async prompt() {
+      calls++
+      if (calls === 1) return { backend: 'antigravity_acp', structuredOutput: { manuscript: source } }
+      // 第 1 轮精修只改了第 1 段，人为创作度仍低于 80%
+      if (calls === 2) {
+        return {
+          backend: 'antigravity_acp',
+          structuredOutput: { cuts: [], deaiRewrites: [{ original: p1, replacement: fix1, keep: ['老主任'] }] },
+        }
+      }
+      // 第 2 轮靶向补修改完剩余两段 AI 套话，一举超过 80%
+      return {
+        backend: 'antigravity_acp',
+        structuredOutput: {
+          cuts: [],
+          deaiRewrites: [
+            { original: p2, replacement: fix2, keep: ['三十八块五'] },
+            { original: p3, replacement: fix3, keep: ['铜扣不要钱'] },
+          ],
+        },
+      }
+    } },
+    completeCodexGeneration: async record => saved.push(record),
+  })
+  const result = await runtime._executeTask({
+    run: { id: 'r-2p', executionMode: 'codex', projectId: 'p' },
+    step: { id: 's-2p', key: 'draft', task: 'chapter' },
+    mirror: { root: '/test' },
+    signal: new AbortController().signal,
+  })
+  assert.equal(calls, 3)
+  assert.equal(result.prosePolish.status, 'applied')
+  assert.equal(result.prosePolish.humanAuthorship.passes, 2)
+  assert.ok(result.prosePolish.humanAuthorship.after >= 0.8)
+  assert.equal(result.prosePolish.humanAuthorship.passed, true)
+  assert.equal(result.structuredOutput.manuscript, [fix1, fix2, fix3, closing].join('\n\n'))
+  assert.equal(saved[0].result.structuredOutput.manuscript, [fix1, fix2, fix3, closing].join('\n\n'))
 })
 
 test('删句支持逗号开头的简短重复', () => {
@@ -44,6 +181,52 @@ test('旁白只删减高密度修饰，保住原对白、动作数量和明确�
   }
   assert.equal(applyProseCuts(source, { narrationEdits: [edit] }, { protectedText: ['惨白刺眼'] }).manuscript, source)
   assert.equal(applyProseCuts(`屋里灭了灯。\n\n${original}`, { narrationEdits: [edit] }).narrationEdits, undefined)
+
+  // 旁白自动删减禁止句内挖掉人物/对象或区分属性（如“他的丈夫”→“他”、“红色的药瓶”→“药瓶”），转待确认建议
+  const objPara = '林昼没动，也没打算杀掉他的丈夫。屋里很静。'
+  const objSource = `屋里灭了灯。\n\n${objPara}\n\n门外起风了。`
+  const objRes = applyProseCuts(objSource, {
+    narrationEdits: [{ original: objPara, replacement: '林昼没动，也没打算杀掉他。屋里很静。', keep: ['林昼没动'] }],
+  })
+  assert.equal(objRes.manuscript, objSource)
+  assert.equal(objRes.narrationEdits, undefined)
+  // 删字不足 5 字符直接忽略，>=5 字符的实体/属性删减转为待确认建议
+  const propPara = '林昼把红色药瓶和旧钥匙收进抽屉，没动。'
+  const propSource = `屋里灭了灯。\n\n${propPara}\n\n门外起风了。`
+  const propRes = applyProseCuts(propSource, {
+    narrationEdits: [{ original: propPara, replacement: '林昼把抽屉，没动。', keep: ['林昼', '没动'] }],
+  })
+  assert.equal(propRes.manuscript, propSource)
+  assert.equal(propRes.narrationEdits, undefined)
+  assert.equal(propRes.suggestedNarrationEdits?.length, 1)
+  assert.equal(propRes.suggestedNarrationEdits[0].requiresConfirmation, true)
+})
+
+test('前端待确认建议纯函数：支持收集三类建议、精确唯一定位应用与防过期误替', async () => {
+  const {
+    collectProsePolishSuggestions,
+    locateSuggestionInManuscript,
+    applyProsePolishSuggestion,
+  } = await import('../src/utils/prose-polish-suggestions.js')
+  const base = '周晴把钥匙交给林昼。\n\n傍晚六点差一刻，他走进屋里。\n\n林昼把钥匙交给周晴。\n\n门外起风了。'
+  const items = collectProsePolishSuggestions({
+    suggestedDeaiRewrites: [{ original: '傍晚六点差一刻，他走进屋里。', replacement: '他推门进屋。', keep: ['进屋'] }],
+    suggestedCuts: [{ remove: '林昼把钥匙交给周晴。', evidence: '周晴把钥匙交给林昼。' }],
+    suggestedNarrationEdits: [{ original: '门外起风了。', replacement: '起风了。', keep: ['起风'] }],
+  })
+  assert.equal(items.length, 3)
+  assert.deepEqual(items.map(i => i.kind), ['deai', 'narration', 'cut'])
+
+  const first = applyProsePolishSuggestion(base, items[0])
+  assert.equal(first.applied, true)
+  assert.match(first.manuscript, /他推门进屋。/)
+  // 重复应用已改写的同一条建议时，按最新正文重新定位应识别为已失效
+  assert.equal(locateSuggestionInManuscript(first.manuscript, items[0]).available, false)
+
+  const second = applyProsePolishSuggestion(first.manuscript, items[2])
+  assert.equal(second.applied, true)
+  assert.doesNotMatch(second.manuscript, /林昼把钥匙交给周晴/)
+  assert.match(second.manuscript, /周晴把钥匙交给林昼/)
 })
 
 test('同一条作者保护内容出现多次时，所有位置都受约束', () => {
@@ -78,14 +261,114 @@ test('压缩对白时保留原句证据，拒绝模型补写和结尾改动', ()
   assert.equal(applyProseCuts(source, { dialogueEdits: [{ ...edit, replacement: `“那里闹鬼，${keep}”` }] }).manuscript, source)
   assert.equal(applyProseCuts(source, { dialogueEdits: [edit] }, { protectedText: ['隔壁已经停了电'] }).manuscript, source)
   assert.equal(applyProseCuts(source + original, { dialogueEdits: [edit] }).manuscript, source + original)
+
+  // 自动对白删减绝不能删掉否定词反转立场（“绝对不会”→“绝对会”）或丢掉关键数字
+  const pledge = '“昨天咱们在这儿喝过酒，风大话也乱，可我今天把话放这儿，无论外头怎么传，我绝对不会背叛我们的兄弟。”'
+  const pledgeSource = `他放下酒碗。${pledge}\n\n屋里一阵安静。`
+  assert.equal(
+    applyProseCuts(pledgeSource, {
+      dialogueEdits: [{ original: pledge, replacement: '“我绝对会背叛我们的兄弟。”', keep: '背叛我们的兄弟。' }],
+    }).manuscript,
+    pledgeSource,
+  )
+  const numbered = '“那条暗渠昨天查了三遍，石板缝里渗水一直没停，我再跟你说清楚，今晚上别往里走。”'
+  const numberedSource = `他收起油灯。${numbered}\n\n门外起风了。`
+  assert.equal(
+    applyProseCuts(numberedSource, {
+      dialogueEdits: [{ original: numbered, replacement: '“今晚上别往里走。”', keep: '今晚上别往里走。' }],
+    }).manuscript,
+    numberedSource,
+  )
+
+  // 自动对白删减禁止句内挖字（防把“我不会杀了他的丈夫”删成“我不会杀了他”改变动作对象）
+  const objectLine = '“那件事已经翻篇了，你也别再提当年，我不会杀了他的丈夫。”'
+  const objectSource = `她搁下茶杯。${objectLine}\n\n院外鸦声四起。`
+  assert.equal(
+    applyProseCuts(objectSource, {
+      dialogueEdits: [{ original: objectLine, replacement: '“我不会杀了他。”', keep: '我不会杀了' }],
+    }).manuscript,
+    objectSource,
+  )
+
+  // 同一次自动删减已改动某段时，针对同一原段的 suggestedDeaiRewrites 必须自动过滤，避免失效
+  const combo = applyProseCuts(source, {
+    cuts: [],
+    dialogueEdits: [edit],
+    deaiRewrites: [{
+      original: `他关上工具箱。${original}`,
+      replacement: '他合上工具箱：“今晚上别往里走。”',
+      keep: ['今晚上别往里走'],
+    }],
+  })
+  assert.equal(combo.manuscript, `他关上工具箱。“${keep}”\n\n林昼听见响声。`)
+  assert.equal(combo.suggestedDeaiRewrites, undefined)
 })
 
-test('按原文证据删除重报状态，保留动作、结尾、作者保护内容和最低篇幅', () => {
+test('按原文证据删除重报状态，保留动作、结尾、作者保护内容、人物实体一致和最低篇幅', () => {
   const closing = { remove: '他和那只眼睛隔着猫眼对视。', evidence: '他把铜扣贴在门上，挂好了钥匙。' }
   const unsupported = { remove: '门外笑了一声。', evidence: '模型自己补出的先前低笑' }
   assert.deepEqual(applyProseCuts(draft, { cuts: [cut, closing, unsupported] }), { manuscript: trimmed, cuts: [cut] })
   assert.equal(applyProseCuts(draft, { cuts: [cut] }, { minimum: 42 }).manuscript, draft)
   assert.equal(applyProseCuts(draft, { cuts: [cut] }, { protectedText: [cut.remove] }).manuscript, draft)
+
+  // 不能用另一个人物的事实作为证据删除不同人物的陈述（防“小李不会杀人”删掉“小王不会杀人”）
+  const diffSubject = '小李不会杀人。屋里很静。\n\n小王不会杀人。门外起风了。'
+  assert.equal(
+    applyProseCuts(diffSubject, { cuts: [{ remove: '小王不会杀人。', evidence: '小李不会杀人。' }] }).manuscript,
+    diffSubject,
+  )
+
+  // 无法证明施受方向一致的删句（如“周晴把钥匙交给林昼” vs “林昼把钥匙交给周晴”）禁止自动删除，改为待作者确认建议
+  const reversedEvent = '周晴把钥匙交给林昼。屋里没人说话。\n\n林昼把钥匙交给周晴。门外起风了。'
+  const reversedRes = applyProseCuts(reversedEvent, {
+    cuts: [{ remove: '林昼把钥匙交给周晴。', evidence: '周晴把钥匙交给林昼。' }],
+  })
+  assert.equal(reversedRes.manuscript, reversedEvent)
+  assert.deepEqual(reversedRes.cuts, [])
+  assert.equal(reversedRes.suggestedCuts?.length, 1)
+  assert.equal(reversedRes.suggestedCuts[0].requiresConfirmation, true)
+  assert.equal(reversedRes.suggestedCuts[0].remove, '林昼把钥匙交给周晴。')
+
+  // 即使紧贴在同一句逗号后，若换了主语与交接动作（“，林昼把钥匙交给周晴”），也不允许作为修饰从句自动删除
+  const adjacentReversed = '周晴把钥匙交给林昼，林昼把钥匙交给周晴。门外起风了。'
+  const adjacentReversedRes = applyProseCuts(adjacentReversed, {
+    cuts: [{ remove: '，林昼把钥匙交给周晴', evidence: '周晴把钥匙交给林昼' }],
+  })
+  assert.equal(adjacentReversedRes.manuscript, adjacentReversed)
+  assert.equal(adjacentReversedRes.suggestedCuts?.length, 1)
+
+  // 静态重报也必须校验状态动词本身一致（防“老铁门紧紧关着”误删“老铁门仍旧开着”）
+  const oppositeState = '走廊尽头的老铁门紧紧关着。\n\n老铁门仍旧开着。门外起风了。'
+  const oppositeRes = applyProseCuts(oppositeState, {
+    cuts: [{ remove: '老铁门仍旧开着。', evidence: '走廊尽头的老铁门紧紧关着。' }],
+  })
+  assert.equal(oppositeRes.manuscript, oppositeState)
+  assert.equal(oppositeRes.suggestedCuts?.length, 1)
+
+  // 相邻逗号分句若含不同物件/位置事实（“银色钥匙安静躺在桌上，铜扣藏在门后”），禁止自动删除，转待确认建议
+  const distinctAdjacent = '银色钥匙安静躺在桌上，铜扣藏在门后。他听见了笑声。'
+  const distinctAdjacentRes = applyProseCuts(distinctAdjacent, {
+    cuts: [{ remove: '，铜扣藏在门后', evidence: '银色钥匙安静躺在桌上' }],
+  })
+  assert.equal(distinctAdjacentRes.manuscript, distinctAdjacent)
+  assert.deepEqual(distinctAdjacentRes.cuts, [])
+  assert.equal(distinctAdjacentRes.suggestedCuts?.length, 1)
+
+  // 静态重报若方位/处所不同（“门外” vs “门内”、“铜扣里” vs “铜扣上”），禁止自动删除，转待确认建议
+  const diffLoc = '钥匙挂在门外的铁钉上。\n\n钥匙仍旧挂在门内。门外起风了。'
+  const diffLocRes = applyProseCuts(diffLoc, {
+    cuts: [{ remove: '钥匙仍旧挂在门内。', evidence: '钥匙挂在门外的铁钉上。' }],
+  })
+  assert.equal(diffLocRes.manuscript, diffLoc)
+  assert.deepEqual(diffLocRes.cuts, [])
+  assert.equal(diffLocRes.suggestedCuts?.length, 1)
+
+  const conflictPos = '他上了楼，把钥匙挂在门外的铜扣里。\n\n钥匙仍旧挂在铜扣上。门外起风了。'
+  const conflictPosRes = applyProseCuts(conflictPos, {
+    cuts: [{ remove: '钥匙仍旧挂在铜扣上。', evidence: '他上了楼，把钥匙挂在门外的铜扣里。' }],
+  })
+  assert.equal(conflictPosRes.manuscript, conflictPos)
+  assert.equal(conflictPosRes.suggestedCuts?.length, 1)
 })
 
 test('分场生成先按原流程合稿，合稿后只送一次精修', async () => {
@@ -154,4 +437,159 @@ test('起稿后使用同一 Gemini 隔离通道精修，生成记录使用改后
     assert.equal(saved[0].result.structuredOutput.manuscript, fails ? draft : trimmed)
     assert.equal(result.prosePolish.status, fails ? 'draft_kept' : 'applied')
   }
+})
+
+test('任务模型通道（agent:antigravity）生成章节时在输出前同步精修达标', async () => {
+  const { createModelGateway } = await import('../electron/model-gateway.js')
+  const rawDraft = '下一秒，诊室里陷入了死一般的寂静，老主任手里的笔一僵，似笑非笑地道：“这药二十块。”\n\n门外笑了一声。'
+  const cleanLine = '圆珠笔顿在纸上。老主任抬起头：“这药二十块。”'
+  let calls = 0
+  const events = []
+  const gateway = createModelGateway({
+    getGoRuntime: () => ({ status: 'stopped' }),
+    createTaskAgent: () => ({
+      async prompt() {
+        calls++
+        if (calls === 1) return { backend: 'antigravity_acp', content: rawDraft }
+        return {
+          backend: 'antigravity_acp',
+          structuredOutput: {
+            cuts: [],
+            deaiRewrites: [{ original: rawDraft.split('\n\n')[0], replacement: cleanLine, keep: ['二十块', '老主任'] }],
+          },
+        }
+      },
+      async shutdown() {},
+    }),
+  })
+  const res = await gateway.generate(
+    {
+      task: 'chapter',
+      modelProfile: { id: 'agent:antigravity', provider: 'antigravity', model: '' },
+      compiledPrompt: { messages: [{ role: 'user', content: '写一章' }], snapshot: {} },
+      prosePolish: { ending: '门外笑了一声。', minimum: 5, targetHumanRatio: 0.8 },
+    },
+    { taskId: 'task-gem-polish', onEvent: e => events.push(e) },
+  )
+  assert.equal(calls, 2)
+  assert.equal(res.manuscript, `${cleanLine}\n\n门外笑了一声。`)
+  assert.equal(res.prosePolish?.status, 'applied')
+  assert.ok(res.prosePolish?.humanAuthorship?.after >= 0.8)
+  assert.equal(events.find(e => e.type === 'completed')?.content, `${cleanLine}\n\n门外笑了一声。`)
+})
+
+test('人为创作度评估对齐 GPT 样本（>=80% 通过）与 Gemini 毛坯稿（未通过）', async () => {
+  const fs = await import('node:fs')
+  const inlineGpt = [
+    '许照把那两粒白砂从苗脚里捻出来，搁在板上。小豁里的水还在动，往前走了有一尺，轻轻碰了碰第二丛黄苗垂下来的叶尖。他本来已经张了嘴，那个“起”字又咽了回去。',
+    '“叔，容我再看一股水。”',
+    '周守田稳住杆子。许照把碍事的湿鞋往旁边挪了挪。他还有点舍不得，要是只从板沿上溅过去这么两粒，倒好办，把板侧过来挡一挡，尽够石底下痛痛快快涌一阵了。方才那一声响，听着就比这几日守过的细水有出息。',
+    '“方才我险些就喊起了。”他把鞋脱下来倒水，“真往上起，今晚我得蹲在这里，替这一畦稻子挑砂。”',
+  ].join('\n\n')
+  const inlineRaw = [
+    '下一秒，诊室里陷入了死一般的寂静，老主任手里的笔一僵，大脑罕见地宕机了三秒。',
+    '林昼眼底闪过一丝明显的失望，维持着严肃神情，耐心地道：“医生，这药要三十八块五吗？”',
+    '老头嘴角微抽，浑浊的眼睛死死盯着他，似笑非笑地道：“这枚铜扣不要钱。”',
+  ].join('\n\n')
+  assert.equal(estimateHumanAuthorship(inlineGpt).passed, true)
+  assert.equal(estimateHumanAuthorship(inlineRaw).passed, false)
+
+  const gptUrl = new URL('../exports/凡人修仙-第四章-泉水往哪边走-篇幅与收束优化稿.md', import.meta.url)
+  const refUrl = new URL('../exports/我，拆鬼就变强-第1章-朱雀报告精修对照稿.txt', import.meta.url)
+  const rawUrl = new URL('../exports/我，拆鬼就变强-novel-studio-project.json', import.meta.url)
+  if (fs.existsSync(gptUrl) && fs.existsSync(refUrl) && fs.existsSync(rawUrl)) {
+    const gptProse = fs.readFileSync(gptUrl, 'utf8').replace(/^#.*\n+/, '')
+    const zhuqueRef = fs.readFileSync(refUrl, 'utf8')
+    const geminiRaw = JSON.parse(fs.readFileSync(rawUrl, 'utf8')).data.tables.chapters[0].manuscript
+    const gptEval = estimateHumanAuthorship(gptProse)
+    const refEval = estimateHumanAuthorship(zhuqueRef)
+    const rawEval = estimateHumanAuthorship(geminiRaw)
+    assert.ok(gptEval.humanRatio >= 0.8 && gptEval.passed, `GPT sample expected >=0.8, got ${gptEval.humanRatio}`)
+    assert.ok(refEval.humanRatio >= 0.8 && refEval.passed, `Zhuque ref expected >=0.8, got ${refEval.humanRatio}`)
+    assert.ok(rawEval.humanRatio < 0.5 && !rawEval.passed, `Gemini raw expected <0.5, got ${rawEval.humanRatio}`)
+  }
+})
+
+test('全章电报体低分初稿触发 polishedManuscript 整章真人语感重塑，同时严格拦截篡改保护句或反转事实的全章稿', () => {
+  const telegraphic = [
+    '锁盒咔嚓崩碎，旋钮弹落在地。门外撞门声顿止，林昼右腕漫出一股腥凉黑气。',
+    '黑气通体无焊缝，搭扣像肋骨般起伏。林昼当即急撤，硬挣得废条胳膊，他暗拧手腕，摸出《心理科建议观察单》与毒药。',
+    '“哥们咱俩这算非法改装啊！”',
+  ].join('\n\n')
+  const authBefore = estimateHumanAuthorship(telegraphic)
+  assert.equal(authBefore.passed, false)
+  const msgs = proseCutMessages({ manuscript: telegraphic, minimum: 40, maximum: 300 })
+  assert.match(msgs[0].content, /全章真人语感重塑模式/)
+
+  const naturalRewrite = [
+    '门锁终究没撑住，锁芯散了一地，外头的撞门声倒忽然停了，林昼只觉右手腕里漫出一股凉气。',
+    '那团黑气在半空聚成个没焊缝的旧铁箱，林昼试着往回抽了抽手，知道真要跟它硬拧非把胳膊交在这儿不可，索性松了劲，顺手摸了摸兜里的《心理科建议观察单》和那瓶毒药。',
+    '“哥们咱俩这算非法改装啊！”',
+  ].join('\n\n')
+
+  // 篡改毒药为解药或丢失保护原句时拒绝采用
+  assert.equal(
+    applyProseCuts(telegraphic, { cuts: [], polishedManuscript: naturalRewrite.replace('毒药', '解药') }, { protectedText: ['“哥们咱俩这算非法改装啊！”'] }).manuscript,
+    telegraphic,
+  )
+  assert.equal(
+    applyProseCuts(telegraphic, { cuts: [], polishedManuscript: naturalRewrite.replace('非法改装', '合法改装') }, { protectedText: ['“哥们咱俩这算非法改装啊！”'] }).manuscript,
+    telegraphic,
+  )
+
+  // 事实与保护句完整且人为创作度显著提升时直接落稿
+  const ok = applyProseCuts(telegraphic, { cuts: [], polishedManuscript: naturalRewrite }, { protectedText: ['“哥们咱俩这算非法改装啊！”'] })
+  assert.equal(ok.fullPolishApplied, true)
+  assert.equal(ok.manuscript, naturalRewrite)
+  assert.equal(estimateHumanAuthorship(ok.manuscript).passed, true)
+})
+
+test('长篇低分稿自动切换无 Schema 纯文本整章精修，并拦截等长豆腐块伪精修稿', async () => {
+  const { polishManuscriptToHumanTarget } = await import('../electron/prose-polish.js')
+  const nouns = ['锁芯与拖鞋', '五金店老板', '风扇叶抽屉', '扳手与房东', '楼道声控灯', '门垫上螺丝', '裂口塑料盒', '巷口配螺丝', '床底与床头灯', '窗外野猫塑料盆', '墙上挂钟收据']
+  const uniformBlocks = nouns.map((noun) =>
+    `锁盒崩碎后林昼看着${noun}虎口发麻，外头腥凉黑气顺着门板往下滑，他端着讲价的诚恳：“咱们这五百块押金不能退。”`
+  ).join('\n\n')
+  const uniformAuth = estimateHumanAuthorship(uniformBlocks)
+  assert.equal(uniformAuth.passed, false)
+
+  const gptLikeNatural = [
+    '门锁散了一地，外头倒没声了。',
+    '“五百块押金还退不退？”',
+    '林昼把碍事的拖鞋往旁边踢了踢，低头看那截折断的锁舌。昨天刚去五金店问过换锁芯的价，老板张嘴就要八十，早知道今晚还得坏一回，还不如当时直接拿铁丝栓着省事。屋里那股潮味还没散干净，风扇叶搁在墙角积了半指灰，他顺手把桌上的零钱往抽屉里拢了拢。',
+    '“先别急着算账。”他把扳手搁回板凳上，“等天亮找房东看一眼再说。”',
+    '隔壁楼道里的声控灯亮了一下又灭了。',
+    '“你倒是心大。”',
+    '林昼没接这话，蹲下去把散在门垫上的几颗螺丝一颗颗捡回塑料盒里。盒盖有道裂口，扣太紧容易崩开，他只虚虚搭了一半，留着明早顺路去巷口配两颗新的。',
+    '“早点歇着吧。”',
+    '“行。”',
+    '他把塑料盒塞进床底，顺手拉灭了床头灯。窗外巷子里的野猫踩翻了谁家的塑料盆，咕噜滚出去老远，过了一会儿也就静了下来，只剩墙上挂钟一格一格往前走。第11段收尾他摸了摸兜里那五百块押金收据。',
+  ].join('\n\n')
+
+  const seenCalls = []
+  const polished = await polishManuscriptToHumanTarget({
+    manuscript: uniformBlocks,
+    polishConfig: { minimum: 300, maximum: 900, targetHumanRatio: 0.8 },
+    invokePolish: async (req) => {
+      seenCalls.push(req)
+      return { content: gptLikeNatural }
+    },
+  })
+  assert.equal(seenCalls.length, 1)
+  assert.equal(seenCalls[0].schema, undefined)
+  assert.equal(seenCalls[0].plainTextWholePolish, true)
+  assert.equal(polished.manuscript, gptLikeNatural)
+  assert.equal(polished.prosePolish.status, 'applied')
+  assert.equal(polished.prosePolish.humanAuthorship.passed, true)
+
+  // 低虚词粘合度 + 密集身体局部特写与硬动作链（即便不含表面禁用词与等长方块段）同样被识别拦截
+  const anatomyActionCamera = [
+    '食指指甲在腕侧刮了个空，铁棱贴着破皮往肉里陷，左脚后跟踩住砖缝，拇指抵紧铁框往外抠撬，右肘撞向门锁滑脱铁栓。',
+    '“拆我亏本！”',
+    '箱缝钻出细铁丝缠紧右小臂与肋骨，拽得脚掌离地，齿尖咬穿铜扣碾落碎屑，指腹刮破渗血，掌心绷紧门锁往回扯。腕侧漫开股凉气，喉结顶着铁丝滑动，右肩别开铁箍拍向箱盖，胶层撕下黑皮贴住门框，拇指再抠住铁槽死力硬撬。',
+  ].join('\n\n')
+  const camEval = estimateHumanAuthorship(anatomyActionCamera)
+  assert.equal(camEval.passed, false)
+  assert.ok(camEval.metrics.common100Ratio < 0.40)
+  assert.ok(camEval.metrics.hardVerbPer1k >= 14)
 })

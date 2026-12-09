@@ -176,8 +176,14 @@ export function createReferenceNovelRepository(db, { now = () => new Date().toIS
     project(input.projectId)
     const priority = Number(input.priority ?? 1)
     if (![0, 1, 2].includes(priority) || !['auto', 'scenes'].includes(input.sample_mode || 'auto')) throw new Error('参考优先级或选样方式无效')
-    const excerpts = Array.isArray(input.excerpts) ? input.excerpts.map(sample => ({ label: clean(sample.label, 100) || '所选场景', text: String(sample.text || '').trim(),
-      ...(sample.use && sample.use !== '仅分析' ? { use: sample.use } : {}), ...(sample.primary && sample.use === '底色' ? { primary: true } : {}) })) : []
+    const excerpts = Array.isArray(input.excerpts) ? input.excerpts.map(sample => ({
+      label: clean(sample.label, 100) || '所选场景',
+      text: String(sample.text || '').trim(),
+      ...(sample.use && sample.use !== '仅分析' ? { use: sample.use } : {}),
+      ...(sample.primary && sample.use === '底色' ? { primary: true } : {}),
+      ...(sample.confirmed ? { confirmed: true } : {}),
+      ...(sample.manual ? { manual: true } : {}),
+    })) : []
     if (excerpts.filter(s => !s.use).length > 3 || excerpts.filter(s => s.use).length > 24 || excerpts.some(sample => !sample.text || sample.text.length > 12000)) throw new Error('每本书最多3个分析场景和24个写作样本；分析场景最多12000字符，写作样本最多600字符')
     if (excerpts.filter(s => s.primary).length > 1) throw new Error('每本参考书请选择一个固定底色')
     for (const sample of excerpts) {

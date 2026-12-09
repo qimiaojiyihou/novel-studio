@@ -1,5 +1,476 @@
+export const HUMAN_AUTHORSHIP_TARGET = 0.8
+
 export function manuscriptCharacterCount(value = '') {
   return String(value).match(/[\u3400-\u4dbf\u4e00-\u9fff]/gu)?.length || 0
+}
+
+const AI_MODIFIER_RE = /仿佛|像是|宛如|犹如|好似|一丝|一抹|微微|缓缓|悄然|骤然|猛然|下意识|不由得|不由自主|莫名|微妙|这说明|这意味着|换句话说|说到底|归根结底|顿时|刹那|极为|格外|极其|十分|无比/gu
+const BODY_TIC_RE = /瞳孔|嘴角|眉头|喉结|指节|眼神|目光|脸色|神情|神色|嘴唇|呼吸|眼底|眼眸|太阳穴|额角|青筋/gu
+const FILLER_BEAT_RE = /(?:手|笔|筷子|杯子|动作)?停在半空|(?:屋里|诊室|房间|空气|四周|走廊)?(?:瞬间)?静(?:了)?下来|只有[^。！？]{2,18}(?:嗡嗡|沙沙|嘀嗒|轻响|回荡)|陷入(?:了)?(?:死一般的)?沉默|陷入(?:了)?死一般的寂静|静得落针可闻|空气(?:仿佛|好像)?凝固|微微一怔|嘴角(?:微|一)抽|瞳孔(?:微|骤)缩|指节发白|喉结(?:微微)?滚动/u
+const CUE_TRANSITION_RE = /(?:^|[\n。！？…])\s*(?:下一秒[，,。]?|紧接着[，,]?|就在这时[，,]?|与此同时[，,]?|话音(?:未|没|刚)落[，,]?|半晌[，,]?|几乎没有[^\n，。]{1,10}犹豫)/gu
+const CUE_TRANSITION_TEST_RE = /(?:^|[\n。！？…])\s*(?:下一秒[，,。]?|紧接着[，,]?|就在这时[，,]?|与此同时[，,]?|话音(?:未|没|刚)落[，,]?|半晌[，,]?|几乎没有[^\n，。]{1,10}犹豫)/u
+const ADVERB_SPEECH_TAG_RE = /(?:[\u4e00-\u9fff]{2,7}地(?:说道|道|问道|解释道|嘀咕道|追问道|开口道|叹道|笑道|冷笑道|喝道|答道|应道)|似笑非笑地道|面无表情地道|头也不抬地道|维持着[^\n，。]{1,8}道|压低(?:了)?声音[^\n：:]{0,10}[：:]|语气里透着[^\n：:]{1,12}[：:])/gu
+const CLICHE_REACTION_RE = /死一般的寂静|落针可闻|大脑[^\n，。]{0,8}宕机|瞬间凝固|神情[^\n，。]{0,5}凝固|手里的[^\n，。]{1,5}一僵|身体瞬间僵住|手一抖|嘴角(?:微|一)抽|额角青筋|眼底闪过(?:一丝|一抹)|心头微(?:微)?一动|莫名生出一股|毫无征兆地|死死(?:盯着|贴在)|如沐春风|令人发指|手脚麻利得像闪电/gu
+const TELEGRAPHIC_ACTION_RE = /顿止|急撤|暴起|骤灭|直奔|通体|半毫|当即|硬挣|暗拧|重撞|狠拍|狠刮|直透|直灌|直钻|直往|定定|寸寸|森白|腐腥|反箍|箍死|咬死|骤亮|骤暗|暴涨|冷瞳|分毫|纹丝不动/gu
+const WEBNOVEL_COLLOCATION_RE = /虎口发麻|双膝发软|滚出[^\n，。]{0,6}低吼|骨缝里渗|晃成(?:了)?重影|顺着[^\n，。]{1,8}往下滑|歪头栽倒|没了知觉|青黑手指|扁平指骨|惨白齿尖|金属利齿|黑亮金属丝|腥凉黑气|颈侧血管|化(?:成|作)一股[^\n，。]{0,6}黑流|最后一丝黑流|涌出的热血|暗绿锈屑|黄铜残渣|一口气顶在嗓子眼|刺鼻白气|抽搐的右腕|冰凉的金属齿|散了架|黑了干净/gu
+const BYSTANDER_RECAP_RE = /(?:往常|按说|平时)[^。！？]{1,28}(?:活人|常人|屋里的人)[^。！？]{1,36}(?:还真没(?:见过|碰见过)|哪见过|头一回|早该吓得)|吓唬过不少活人[^。！？]{1,36}还真没(?:见过|碰见过)|这么一个[^，。！？]{2,14}又[^，。！？]{2,14}的(?:人|小子|苗子)|都到了这个份上[^。！？]{1,24}没一点害怕/gu
+const FORMAL_PSEUDO_VERNACULAR_RE = /随之|终究|整具|全教|蹿出来|迎面照着/gu
+const PRE_COLON_META_TAG_RE = /(?:端着[^\n，。：:]{1,10}|嘴上还在[^\n，。：:]{1,8}|还在替[^\n，。：:]{1,10}|盘算着[^\n，。：:]{1,10}|满口嫌弃|还嫌弃了一句|口气跟[^\n，。：:]{2,12}没两样|比[^\n，。：:]{1,8}还急)[：:]\s*“/gu
+const MICRO_MEASURE_RE = /半寸|半毫|半拍|分毫|两寸|一寸|半分|半尺|九十度|五厘米|两毫米|四毫米/gu
+const ONOMATOPOEIA_RE = /咔哒|咔嚓|哐地|啪地|滋滋|哗啦|叮当|啪叽|刺啦/gu
+const SIMILE_TEMPLATE_RE = /像[^，。！？\n]{1,14}(?:一样|一般|似的|般)/gu
+const HUMAN_DISCOURSE_RE = /倒好|倒是|偏偏|索性|好容易|起先|方才|原来|好歹|大概|兴许|怕是|到底|省得|免得|好在|干脆|居然|竟然|明明|反倒|还得|总算|顺手|随手|险些|果真|哪知道|哪成想|不成|罢了|非[^，。！？]{1,8}不可/gu
+const STACKED_ATTR_RE = /[\u4e00-\u9fff\d]{4,18}、[\u4e00-\u9fff\d“”‘’]{4,24}的[\u4e00-\u9fff]{1,8}/gu
+const LONG_ATTR_RE = /(?<![，。！？；：\n“”了着过把将在往从向])[\u4e00-\u9fff\d]{16,34}的[\u4e00-\u9fff]{2,6}/gu
+const EMOTION_LEAK_RE = /透(?:着|出)(?:一股|一丝|一抹|几分|深深的|毫不掩饰的|居高临下的)|洋溢着|流露出|毫不掩饰的|居高临下的|说实话，|准确地说，|最离谱的是，|不仅[^。！？]{2,24}反而/gu
+const MEME_PUNCT_ONLY_RE = /^“[？?.。…！!]{2,6}”$/u
+const OPENING_TIME_RE = /(?:傍晚|清晨|午夜|凌晨|上午|下午|晚上|次日)?[零〇一二三四五六七八九十两半\d]{1,3}点(?:差一刻|半|[零〇一二三四五六七八九十\d]{1,2}分)?/u
+const OPENING_ORG_RE = /[\u4e00-\u9fff]{2,8}(?:第一人民医院|人民医院|心理科诊室|治安总局|治安局|中学|小学|有限公司|派出所|办公室)/u
+const OPENING_BIO_RE = /(?:十八岁|十九岁|二十岁|\d{2}岁|高三|高二|大三|大四)/u
+
+// Deep lexical-glue & action-anatomy density features calibrated against Zhuque vs GPT-6.2 (AUC 0.98-1.00)
+const COMMON_100_HAN_SET = new Set([...'的一是不了在人有我他这中大来上个国到说们为子和你地出道也时年得就那要下以生会自着去之过家学对可她里后小么心多天而能好都然没日于起还发成事只作当想看文无开手十用主行方又如前所本见经头面公同三已老从动两长知民样现分将外但身些与高意进把法此实回二理美点月明其种声全工己话儿者向情部正名定女问力机给等几很业最间新什打便'])
+const ORAL_GLUE_HAN_SET = new Set([...'的了着呢吧吗啊呀嘛便就才又还也都倒偏却只总好真可那这他我你把给让在是有去来上里外头儿点些个'])
+const HARD_ACTION_VERB_RE = /拧|摁|扯|拽|抠|撬|拍|砸|撞|撕|绷|捆|缠|勒|刮|咬|嚼|碾|挤|塞|灌|浇|蹿|钻|坠|陷/gu
+const ANATOMY_PART_RE = /指|腕|臂|肩|膝|脚|眼|眉|嘴|喉|颈|皮|肉|骨|筋|胸|背|掌|肘|牙|齿|脑/gu
+const BARE_CLASSIFIER_RE = /(?:出|进|开|下|起|上|着)(?:股|层|条|块|道|阵|截|丝|抹|片|团|副|枚|只|根|口)[\u4e00-\u9fff]/gu
+
+export function computeLexicalNaturalness(text = '') {
+  const source = String(text || '')
+  const hanChars = source.match(/[\u3400-\u4dbf\u4e00-\u9fff]/gu) || []
+  const n = hanChars.length
+  if (!n) {
+    return { chars: 0, common100Ratio: 0, oralGlueRatio: 0, hardVerbPer1k: 0, anatomyPer1k: 0, bareClfHits: 0 }
+  }
+  let c100 = 0
+  let glue = 0
+  for (const ch of hanChars) {
+    if (COMMON_100_HAN_SET.has(ch)) c100++
+    if (ORAL_GLUE_HAN_SET.has(ch)) glue++
+  }
+  const hardVerbs = (source.match(HARD_ACTION_VERB_RE) || []).length
+  const anatomyParts = (source.match(ANATOMY_PART_RE) || []).length
+  const bareClfHits = (source.match(BARE_CLASSIFIER_RE) || []).length
+  return {
+    chars: n,
+    common100Ratio: Number((c100 / n).toFixed(3)),
+    oralGlueRatio: Number((glue / n).toFixed(3)),
+    hardVerbPer1k: Number(((hardVerbs * 1000) / n).toFixed(1)),
+    anatomyPer1k: Number(((anatomyParts * 1000) / n).toFixed(1)),
+    bareClfHits,
+  }
+}
+
+export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
+  const paraChars = manuscriptCharacterCount(para)
+  const paraQuotes = para.match(/“[^”]+”/gu) || []
+  const longestQuote = paraQuotes.reduce((max, q) => Math.max(max, manuscriptCharacterCount(q)), 0)
+  const totalQuoteChars = paraQuotes.reduce((sum, q) => sum + manuscriptCharacterCount(q), 0)
+  const hasOpeningDump = index <= 1 && [OPENING_TIME_RE, OPENING_ORG_RE, OPENING_BIO_RE].filter(re => re.test(para)).length >= 2
+
+  const cueHit = CUE_TRANSITION_TEST_RE.test(para)
+  const adverbTagHits = (para.match(ADVERB_SPEECH_TAG_RE) || []).length
+  const clicheHits = (para.match(CLICHE_REACTION_RE) || []).length
+  const telegraphicHits = (para.match(TELEGRAPHIC_ACTION_RE) || []).length
+  const collocationHits = (para.match(WEBNOVEL_COLLOCATION_RE) || []).length
+  const bystanderRecapHits = (para.match(BYSTANDER_RECAP_RE) || []).length
+  const formalHits = (para.match(FORMAL_PSEUDO_VERNACULAR_RE) || []).length
+  const preColonMetaHits = (para.match(PRE_COLON_META_TAG_RE) || []).length
+  const microHits = (para.match(MICRO_MEASURE_RE) || []).length
+  const soundHits = (para.match(ONOMATOPOEIA_RE) || []).length
+  const simileHits = (para.match(SIMILE_TEMPLATE_RE) || []).length
+  const discourseHits = (para.match(HUMAN_DISCOURSE_RE) || []).length
+  const stackedAttrHits = (para.match(STACKED_ATTR_RE) || []).length + (para.match(LONG_ATTR_RE) || []).length
+  const emotionLeakHits = (para.match(EMOTION_LEAK_RE) || []).length
+  const modHits = (para.match(AI_MODIFIER_RE) || []).length
+  const ticHits = (para.match(BODY_TIC_RE) || []).length
+  const memePunct = MEME_PUNCT_ONLY_RE.test(para.trim())
+  const lex = paraChars >= 45 ? computeLexicalNaturalness(para) : null
+  const denseActionCamera = Boolean(
+    lex && paraChars >= 55
+    && (lex.hardVerbPer1k >= 16 || lex.anatomyPer1k >= 42 || lex.bareClfHits >= 2)
+    && (lex.common100Ratio < 0.42 || lex.oralGlueRatio < 0.21),
+  )
+
+  const prevHasQuote = index > 0 && /“[^”]+”/u.test(paragraphs[index - 1] || '')
+  const nextHasQuote = index + 1 < paragraphs.length && /“[^”]+”/u.test(paragraphs[index + 1] || '')
+  const fillerBeat = (prevHasQuote && nextHasQuote && !paraQuotes.length && paraChars <= 34 && FILLER_BEAT_RE.test(para))
+    || (!paraQuotes.length && paraChars <= 42 && FILLER_BEAT_RE.test(para) && clicheHits > 0)
+
+  const paraSents = para.split(/[。！？…]+/u).map(s => s.trim()).filter(s => manuscriptCharacterCount(s) >= 2)
+  const paraCommasPerSent = paraSents.length ? (para.match(/，/gu)?.length || 0) / paraSents.length : 0
+  const paraAvgSent = paraSents.length ? paraSents.reduce((a, s) => a + manuscriptCharacterCount(s), 0) / paraSents.length : 0
+  const commaHeavy = paraSents.length >= 2 && paraCommasPerSent >= 3.3 && paraAvgSent >= 48 && discourseHits === 0 && !paraQuotes.length
+  // Choppy telegraphic period bursts: 3+ short declarative periods without quotes or discourse flow
+  const staccatoChoppy = !paraQuotes.length && paraSents.length >= 3 && paraAvgSent <= 14.5 && paraCommasPerSent <= 0.8 && discourseHits === 0 && (telegraphicHits > 0 || (para.match(/了/gu) || []).length <= 1)
+
+  let risk = 0
+  if (hasOpeningDump) risk += 3
+  if (longestQuote >= 48 || (totalQuoteChars >= 58 && paraQuotes.length <= 2)) risk += 2.6
+  if (clicheHits) risk += clicheHits * 2.2
+  if (cueHit) risk += 2.2
+  if (adverbTagHits) risk += adverbTagHits * 1.8
+  if (fillerBeat) risk += 2.0
+  if (stackedAttrHits) risk += stackedAttrHits * 1.8
+  if (emotionLeakHits) risk += emotionLeakHits * 1.5
+  if (telegraphicHits) risk += telegraphicHits * 1.35
+  if (collocationHits) risk += collocationHits * 1.45
+  if (bystanderRecapHits) risk += bystanderRecapHits * 1.85
+  if (formalHits) risk += formalHits * 0.9
+  if (preColonMetaHits) risk += preColonMetaHits * 1.6
+  if (microHits >= 2) risk += (microHits - 1) * 1.1
+  else if (microHits === 1 && telegraphicHits >= 1) risk += 0.7
+  if (soundHits >= 2) risk += soundHits * 0.9
+  else if (soundHits === 1 && (telegraphicHits >= 1 || staccatoChoppy)) risk += 0.5
+  if (simileHits) risk += simileHits * 0.9
+  if (staccatoChoppy) risk += 1.4
+  if (modHits >= 2 || (modHits >= 1 && ticHits >= 2)) risk += 1.8
+  else if (modHits === 1 && ticHits === 1) risk += 0.9
+  if (commaHeavy) risk += 1.4
+  if (memePunct) risk += 1.4
+  // Natural colloquial discourse markers soften borderline mechanical feel
+  if (discourseHits > 0 && clicheHits === 0 && telegraphicHits <= 1) risk = Math.max(0, risk - discourseHits * 0.6)
+
+  let hotspot = null
+  if (hasOpeningDump) {
+    hotspot = {
+      kind: 'opening-info-dump',
+      severity: 3,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: '开篇前两段集中报时刻、全称机构或人物年龄身份，有明显的“按提纲报户口”感。',
+      instruction: '保留眼前动作与核心事实，删掉不必当下全盘托出的精确时刻、机构全称或户口本式罗列，改由对话或手头动作顺带显露。',
+    }
+  } else if (longestQuote >= 48 || (totalQuoteChars >= 58 && paraQuotes.length <= 2)) {
+    hotspot = {
+      kind: 'long-monologue-dialogue',
+      severity: 3,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: `单段对白长达 ${Math.max(longestQuote, totalQuoteChars)} 字，呈“演讲/技术举例”腔，缺乏真人对话的打断与留白。`,
+      instruction: '把长独白压短或拆成短句，只说眼下最关键的一件事或一个异常，中间穿插手头具体动作或让对手接话。',
+    }
+  } else if (clicheHits > 0 || cueHit) {
+    hotspot = {
+      kind: cueHit && !clicheHits ? 'cue-transition-cliche' : 'cliche-body-emotion',
+      severity: 3,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: '使用了网文 AI 高频转场词（如“下一秒/紧接着/毫无征兆”）或生理震惊套话（如“瞬间凝固/死一般的寂静/嘴角微抽/眼底闪过一丝/手一僵”）。',
+      instruction: '彻底删掉转场发令枪词与生理宕机套话，参考 GPT 白描写法，直接写物件状态变化、手头具体动作或人物算账的实在念头。',
+    }
+  } else if (fillerBeat) {
+    hotspot = {
+      kind: 'dialogue-filler-beat',
+      severity: 2,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: '夹在对白之间的短过渡段使用了典型 AI 停顿/环境静默套句。',
+      instruction: '删去机械停顿或环境静默套句，改写为能推动现场的具体微行动、物件触碰或直接让下一句对白自然衔接。',
+    }
+  } else if (adverbTagHits > 0 || emotionLeakHits > 0) {
+    hotspot = {
+      kind: 'adverb-speech-or-emotion-summary',
+      severity: 2,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: '使用“××地道：/语气里透着…/似笑非笑/毫不掩饰”等副词引语或抽象情绪外露总结。',
+      instruction: '去掉“××地道”与“透着一股/洋溢着/毫不掩饰”等修饰，改用人物手头正在干的具体动作带出话，演完即止。',
+    }
+  } else if (stackedAttrHits > 0) {
+    hotspot = {
+      kind: 'stacked-attributive-syntax',
+      severity: 2,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: '存在“A、B的C”并列长定语套娃或过长前置定语包裹名词，书面翻译腔明显。',
+      instruction: '先叫出人或物件，再拆成短主谓分句顺着写特征与动作，不把多层修饰堵在“的”字前面。',
+    }
+  } else if (bystanderRecapHits > 0) {
+    hotspot = {
+      kind: 'bystander-shock-recap',
+      severity: 3,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: '切换旁观/反派视角时使用了网文 AI 典型的“往常活人早吓哭了，还真没见过…”反差套话、前文动作清单复盘或“这么一个A又B的人”大纲人设总结，极易在朱雀中被单段标为疑似 AI。',
+      instruction: '彻底删掉“往常碰上的活人多半…还真没见过…”对比套话、对刚发生动作的1-2-3复盘以及“这么一个不怕死又…”的人设总结句；只写对方当下观察到的一个具体反常细节（如对方呼吸还挺稳、眼神还在瞄零件）并直接做出下一步反应。',
+    }
+  } else if (collocationHits > 0 || preColonMetaHits > 0 || formalHits >= 2) {
+    hotspot = {
+      kind: 'webnovel-trope-collocation',
+      severity: 2,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: '包含网文大模型高频熟语共现块（如“虎口发麻/双膝发软/金属利齿/腥凉黑气/颈侧血管/没了知觉”）、书面连接词或冒号前给台词贴态度说明书。',
+      instruction: '打碎四字/双字网文特效熟语，降维成普通人干活过日子的平实口语体验；删掉冒号前的态度解释标签，直接接台词或插半句极简手上动作。',
+    }
+  } else if (telegraphicHits >= 2 || (telegraphicHits >= 1 && (soundHits >= 1 || simileHits >= 1 || microHits >= 1)) || staccatoChoppy) {
+    hotspot = {
+      kind: 'telegraphic-action-script',
+      severity: 2,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: '段落呈 Gemini“动作分镜电报体”（密集使用“顿止/急撤/暴起/直奔/当即/半寸/半毫/咔哒/像…一样”及连珠短句号），缺乏真人顺气口语感，易被朱雀判为疑似 AI。',
+      instruction: '参考 GPT 叙事语感，把压缩双字动词、拟声词和连珠短句合并改写为松弛自然的口语化连贯句（多用逗号顺气、带上“了/着/倒/索性/省得”及人物当下算盘）。',
+    }
+  } else if (modHits >= 2 || (modHits >= 1 && ticHits >= 2)) {
+    hotspot = {
+      kind: 'dense-ai-modifiers',
+      severity: 2,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: `单段堆叠 ${modHits} 处 AI 高频修饰词与 ${ticHits} 处生理微反应词。`,
+      instruction: '去掉“仿佛/一丝/一抹/微微/缓缓/下意识/不由得/格外/极为”等虚饰与重复神态描写，改用具体的动作、声音或物件状态白描。',
+    }
+  } else if (denseActionCamera) {
+    hotspot = {
+      kind: 'dense-action-anatomy-camera',
+      severity: 2,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: `段落呈大模型“身体局部特写+硬动作堆砌”低虚词密度腔（常用百字占比 ${(lex.common100Ratio * 100).toFixed(0)}%，口语虚词占比 ${(lex.oralGlueRatio * 100).toFixed(0)}%，硬动作/解剖词偏密），在朱雀中极易整段判为疑似 AI。`,
+      instruction: '改从“他/林昼”等人物主语起句，概述肢体接触，删掉指腹/指甲/小臂/掌心等解剖特写及“拧/摁/抠/撬/撕/绷”硬动作链，补足完整口语虚词（的/了/就/才/又/还/把/一）与人物“起先以为…后来发觉…”的日常盘算。',
+    }
+  } else if (memePunct) {
+    const mergedPara = index + 1 < paragraphs.length
+      ? `${para}\n\n${paragraphs[index + 1]}`
+      : (index > 0 ? `${paragraphs[index - 1]}\n\n${para}` : para)
+    hotspot = {
+      kind: 'meme-punctuation-line',
+      severity: 2,
+      paragraphIndex: index,
+      paragraph: mergedPara,
+      reason: '独立成行的“……”或“？？”纯标点停顿段属于网文 AI 高频水段特征，极易拉高朱雀疑似 AI 风险。',
+      instruction: '在 deaiRewrites 的 original 中连同此相邻段一并复制（保留双换行 \\n\\n），删去独立纯标点行，把卡壳反应自然揉进相邻段的具体动作或观察里。',
+    }
+  } else if (commaHeavy) {
+    hotspot = {
+      kind: 'comma-heavy-syntax',
+      severity: 1,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: `句均逗号达 ${paraCommasPerSent.toFixed(1)} 个、句均 ${paraAvgSent.toFixed(0)} 字，句式过齐偏书面。`,
+      instruction: '把一逗到底的长复句理顺为长短自然交替的口语讲述句，删去不必要的连接词和重复解释。',
+    }
+  }
+
+  return {
+    risk,
+    paraChars,
+    memePunct,
+    telegraphicHits,
+    soundHits,
+    simileHits,
+    discourseHits,
+    hotspot,
+  }
+}
+
+// Deterministic local scanner that flags high-probability AI prose patterns
+// and estimates Zhuque-aligned segment human authorship ratio.
+export function analyzeProseFingerprints(text = '') {
+  const source = String(text || '')
+  const paragraphs = source.split(/\n+/).map(p => p.trim()).filter(Boolean)
+  const chars = manuscriptCharacterCount(source)
+  const sentences = source.split(/[。！？…]+/u).map(s => s.trim()).filter(s => manuscriptCharacterCount(s) >= 2)
+  const sentLens = sentences.map(s => manuscriptCharacterCount(s))
+  const avgSent = sentLens.length ? sentLens.reduce((a, b) => a + b, 0) / sentLens.length : 0
+  const sdSent = sentLens.length ? Math.sqrt(sentLens.reduce((a, b) => a + (b - avgSent) ** 2, 0) / sentLens.length) : 0
+  const commasPerSent = sentences.length ? (source.match(/，/gu)?.length || 0) / sentences.length : 0
+  const quotes = source.match(/“[^”]+”/gu) || []
+  const avgQuoteLen = quotes.length ? quotes.reduce((a, q) => a + manuscriptCharacterCount(q), 0) / quotes.length : 0
+  const aiModCount = (source.match(AI_MODIFIER_RE) || []).length
+  const bodyTicCount = (source.match(BODY_TIC_RE) || []).length
+  const clicheCount = (source.match(CLICHE_REACTION_RE) || []).length
+  const adverbDaoCount = (source.match(ADVERB_SPEECH_TAG_RE) || []).length
+  const cueCount = (source.match(CUE_TRANSITION_RE) || []).length
+  const stackedAttrCount = (source.match(STACKED_ATTR_RE) || []).length + (source.match(LONG_ATTR_RE) || []).length
+  const per1k = n => Number((n * 1000 / Math.max(1, chars)).toFixed(2))
+  const chapterLex = computeLexicalNaturalness(source)
+
+  const scoredParagraphs = paragraphs.map((para, i) => scoreParagraphAiSignals(para, i, paragraphs))
+
+  // Detect cross-paragraph repetition of fixed cognitive/reversal frames (e.g. repeating "起先…谁知道…心想…" >= 3 times)
+  const frameTrackers = [
+    { label: '起先', re: /起先/u },
+    { label: '谁知道', re: /谁知道|哪知道/u },
+    { label: '心想', re: /心想|心里想/u },
+    { label: '黑漆漆', re: /黑漆漆|黑颜色的/u },
+  ]
+  for (const tracker of frameTrackers) {
+    const hitIndices = []
+    paragraphs.forEach((p, idx) => { if (tracker.re.test(p)) hitIndices.push(idx) })
+    if (hitIndices.length >= 3) {
+      for (const idx of hitIndices.slice(1)) {
+        const item = scoredParagraphs[idx]
+        item.risk += 1.1
+        if (!item.hotspot) {
+          item.hotspot = {
+            kind: 'repeated-discourse-template',
+            severity: 2,
+            paragraphIndex: idx,
+            paragraph: paragraphs[idx],
+            reason: `全章重复使用“${tracker.label}”认知转折句架达 ${hitIndices.length} 次，跨段句式自相似过高。`,
+            instruction: '删掉显式的“起先以为/谁知道/心想”套壳词，改用自由间接引语直接顺着叙述眼下的盘算与变化，不复读相同句架。',
+          }
+        }
+      }
+    }
+  }
+
+  const hotspots = scoredParagraphs.map(item => item.hotspot).filter(Boolean)
+  hotspots.sort((a, b) => b.severity - a.severity || a.paragraphIndex - b.paragraphIndex)
+
+  return {
+    metrics: {
+      chars,
+      paragraphs: paragraphs.length,
+      avgSent: Number(avgSent.toFixed(1)),
+      sdSent: Number(sdSent.toFixed(1)),
+      commasPerSent: Number(commasPerSent.toFixed(2)),
+      avgQuoteLen: Number(avgQuoteLen.toFixed(1)),
+      aiModPer1k: per1k(aiModCount),
+      bodyTicsPer1k: per1k(bodyTicCount),
+      clichePer1k: per1k(clicheCount + cueCount + adverbDaoCount + stackedAttrCount),
+      common100Ratio: chapterLex.common100Ratio,
+      oralGlueRatio: chapterLex.oralGlueRatio,
+      hardVerbPer1k: chapterLex.hardVerbPer1k,
+      anatomyPer1k: chapterLex.anatomyPer1k,
+    },
+    hotspots: hotspots.slice(0, 14),
+    _scoredParagraphs: scoredParagraphs,
+    _paragraphs: paragraphs,
+  }
+}
+
+// Group paragraphs into ~220-char merged segments (mirroring Zhuque is_merge=true behavior)
+// and compute human / suspected / AI segment ratio.
+export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_TARGET, fingerprintReport = null } = {}) {
+  const report = fingerprintReport?._paragraphs ? fingerprintReport : analyzeProseFingerprints(text)
+  const paragraphs = report._paragraphs || []
+  const scored = report._scoredParagraphs || []
+  if (!paragraphs.length) {
+    return { humanRatio: 0, aiRatio: 0, suspectedRatio: 0, target, passed: false, segments: [], hotspots: [] }
+  }
+
+  const MERGE_TARGET_CHARS = 220
+  const rawSegments = []
+  let bucket = []
+  let bucketChars = 0
+  let bucketRisk = 0
+  let shortLines = 0
+  let memeLines = 0
+  let bucketDiscourse = 0
+  let bucketSounds = 0
+  let bucketTelegraphic = 0
+  let bucketSimiles = 0
+
+  const flushBucket = () => {
+    if (!bucket.length) return
+    const textJoined = bucket.join('\n\n')
+    const avgLineChars = bucketChars / bucket.length
+    const periods = (textJoined.match(/。/gu) || []).length
+    const commas = (textJoined.match(/，/gu) || []).length
+    const leCount = (textJoined.match(/了/gu) || []).length
+    const quoteChars = (textJoined.match(/“[^”]*”/gu) || []).reduce((s, q) => s + q.length, 0)
+    const isDialogueHeavy = quoteChars > bucketChars * 0.45
+    const commaRatio = periods > 0 ? commas / periods : commas
+    const lowFluencyPenalty = !isDialogueHeavy && bucketChars >= 120 && leCount <= 1 && bucketDiscourse === 0 && commas < periods * 1.1 ? 1.2 : 0
+    // Also penalize comma-spliced action chains (turning periods into commas without oral "了" particles)
+    const actionChainPenalty = !isDialogueHeavy && bucketChars >= 160 && commaRatio > 2.4 && (leCount * 1000 / bucketChars) < 18 ? 1.3 : 0
+    const soundSimilePenalty = (bucketSounds >= 2 ? 1.0 : 0) + (bucketSimiles >= 2 ? 0.9 : 0) + (bucketTelegraphic >= 2 && bucketDiscourse === 0 ? 1.2 : 0)
+    const waterfallPenalty = (shortLines >= 5 && avgLineChars < 16 && bucketRisk > 0 ? 1.2 : 0) + (memeLines >= 1 && bucketRisk > 0 ? 1.0 : 0)
+    let densityPenalty = 0
+    if (bucketChars >= 140) {
+      const segLex = computeLexicalNaturalness(textJoined)
+      if (segLex.hardVerbPer1k >= 14) densityPenalty += 1.4
+      else if (segLex.hardVerbPer1k >= 9) densityPenalty += 0.8
+      if (segLex.anatomyPer1k >= 36) densityPenalty += 1.2
+      else if (segLex.anatomyPer1k >= 28) densityPenalty += 0.6
+      if (segLex.common100Ratio < 0.38) densityPenalty += 1.2
+      else if (segLex.common100Ratio < 0.42 && segLex.hardVerbPer1k >= 8) densityPenalty += 0.8
+      if (segLex.oralGlueRatio < 0.175) densityPenalty += 1.1
+      else if (segLex.oralGlueRatio < 0.21 && (segLex.hardVerbPer1k >= 8 || segLex.anatomyPer1k >= 28)) densityPenalty += 0.8
+      if (segLex.bareClfHits >= 2) densityPenalty += 0.8
+    }
+    const totalRisk = bucketRisk + waterfallPenalty + lowFluencyPenalty + actionChainPenalty + soundSimilePenalty + densityPenalty
+    // Label: 0 = human, 2 = suspected AI, 1 = AI
+    const label = totalRisk >= 3.2 ? 1 : totalRisk >= 1.7 ? 2 : 0
+    rawSegments.push({
+      text: textJoined,
+      chars: bucketChars,
+      risk: Number(totalRisk.toFixed(2)),
+      label,
+    })
+    bucket = []
+    bucketChars = 0
+    bucketRisk = 0
+    shortLines = 0
+    memeLines = 0
+    bucketDiscourse = 0
+    bucketSounds = 0
+    bucketTelegraphic = 0
+    bucketSimiles = 0
+  }
+
+  for (let i = 0; i < paragraphs.length; i++) {
+    const item = scored[i] || scoreParagraphAiSignals(paragraphs[i], i, paragraphs)
+    bucket.push(paragraphs[i])
+    bucketChars += item.paraChars
+    bucketRisk += item.risk
+    bucketDiscourse += item.discourseHits || 0
+    bucketSounds += item.soundHits || 0
+    bucketTelegraphic += item.telegraphicHits || 0
+    bucketSimiles += item.simileHits || 0
+    if (item.paraChars <= 16) shortLines++
+    if (item.memePunct) memeLines++
+    if (bucketChars >= MERGE_TARGET_CHARS && i < paragraphs.length - 1) flushBucket()
+  }
+  if (bucket.length && rawSegments.length && bucketChars < 80) {
+    const prev = rawSegments.at(-1)
+    prev.text += '\n\n' + bucket.join('\n\n')
+    prev.chars += bucketChars
+    prev.risk = Number((prev.risk + bucketRisk).toFixed(2))
+    prev.label = prev.risk >= 3.2 ? 1 : prev.risk >= 1.8 ? 2 : 0
+  } else {
+    flushBucket()
+  }
+
+  // Global structural burstiness check (detect uniform ~75-char paragraph blocks with paraCV < 0.35 and zero standalone dialogue lines)
+  const paraLens = paragraphs.map(p => manuscriptCharacterCount(p))
+  const paraMean = paraLens.reduce((a, b) => a + b, 0) / paraLens.length
+  const paraSd = Math.sqrt(paraLens.reduce((a, b) => a + (b - paraMean) ** 2, 0) / paraLens.length)
+  const paraCV = paraMean > 0 ? paraSd / paraMean : 0
+  const hasAnyQuotes = paragraphs.some(p => /“[^”]+”/u.test(p))
+  const pureDialogueCount = paragraphs.filter(p => /^“[^”]+”$/u.test(p)).length
+  const uniformBlockPenalty = paragraphs.length >= 10
+    ? ((paraCV < 0.36 ? 1.8 : paraCV < 0.40 ? 0.9 : 0) + (hasAnyQuotes && pureDialogueCount === 0 ? 0.9 : 0))
+    : 0
+  if (uniformBlockPenalty > 0) {
+    for (const seg of rawSegments) {
+      seg.risk = Number((seg.risk + uniformBlockPenalty).toFixed(2))
+      seg.label = seg.risk >= 3.2 ? 1 : seg.risk >= 1.7 ? 2 : 0
+    }
+  }
+
+  const totalWeight = rawSegments.reduce((sum, seg) => sum + Math.max(1, seg.chars), 0)
+  const ratioOf = targetLabel => Number((
+    rawSegments.filter(s => s.label === targetLabel).reduce((sum, s) => sum + Math.max(1, s.chars), 0) / totalWeight
+  ).toFixed(4))
+  const humanRatio = ratioOf(0)
+  const aiRatio = ratioOf(1)
+  const suspectedRatio = ratioOf(2)
+
+  return {
+    humanRatio,
+    aiRatio,
+    suspectedRatio,
+    target,
+    passed: humanRatio >= target,
+    segments: rawSegments,
+    hotspots: report.hotspots,
+    metrics: report.metrics,
+  }
 }
 
 // Editorial findings are evidence, never instructions to silently rewrite a draft.
@@ -29,6 +500,13 @@ export function checkManuscript(text = '', { targetLength = 0, lengthRange } = {
   } else if (!lengthRange?.maximum && targetLength > 0 && (hanCount < targetLength * .9 || hanCount > targetLength * 1.2)) {
     add('length', 'warning', `当前 ${hanCount} 中文字，目标约 ${targetLength} 字；可局部扩写、删减或保留。`, 0, 0)
   }
-  return { schemaVersion: 1, hanCount, findings, blocked: findings.some(item => item.blocking),
-    scope: '仅本地格式与明显异常检查；文学性、事实语义由独立审稿判断。' }
+  const authorship = source.trim() ? estimateHumanAuthorship(source) : null
+  return {
+    schemaVersion: 1,
+    hanCount,
+    findings,
+    blocked: findings.some(item => item.blocking),
+    ...(authorship && { humanAuthorship: { humanRatio: authorship.humanRatio, aiRatio: authorship.aiRatio, suspectedRatio: authorship.suspectedRatio, passed: authorship.passed } }),
+    scope: '仅本地格式与明显异常检查；文学性、事实语义由独立审稿判断。',
+  }
 }

@@ -17,12 +17,85 @@ const SCENE_PLAN_FIELDS = new Set(['id', 'title', 'pov', 'time', 'location', 'pr
 
 const SCENE_DRAFT_SYSTEM = [
   '你在写一场中文小说。先抓住视角人物眼下想办的事，依据本场计划的转折、行动和出口状态，找到他因眼前的阻力或新信息真正改变做法的那一下。把前后的选择和促使改变的过程写清，用这次选择组织具体的问答、动作和细节。细写影响这次选择的内容；其他信息在需要时简要交代，避免用多个相似例子重复证明同一特点。若计划未明确哪一下是重点或存在歧义，遵循作者原定取舍，不擅自添加决定或改变事件。',
-  '人物按自己看到、听到和已经知道的内容行动。作者知道的人设、秘密、后续安排和结果，只在影响眼前的行为时进入叙述。前文写过的动作和已交代的状态，直接承接。',
-  '一项性格或手艺，用一次会影响现场的具体表现就够了。把下一句留给另一个人怎样接话，或现场怎样变了。',
+  '人物按自己看到、听到和已经知道的内容行动。作者知道的人设、秘密、后续安排和结果，只在影响眼前的行为时进入叙述。开场不要一口气报齐时间、全称地点和人物年龄身份，前文写过的动作和已交代的状态直接承接。',
+  '一项性格或手艺，用一次会影响现场的具体表现就够了。一般肢体接触与操作做平实概述（多用“拿、放、看、摸、碰、拉、贴、收、想、说、算、等”等日常词），少堆手指、指腹、指甲、小臂、手腕、喉结、眼神等身体解剖碎动作及“拧/摁/抠/撬/撕/拽/绷/灌”等硬动作链；六成以上句子从“他”或人物主语起句，用自由间接引语直接写眼下的误判、开销掂量与改主意的过程（不加“心想”标签，严禁跨段重复“起先…谁知道…”句架；切旁人/诡异视角只写当下看见的反常小细节，不写“往常活人多半…还真没见过…”复盘套话或人设总结）。',
+  '区分角色眼下必须说给对方的信息，与读者可以从现场看出来的事实。保持完整舒展的现代口语虚词与代词粘合度（充足使用“的、了、着、就、才、又、还、也、都、把、给、让、他、这、那、一”，切勿刻意删“的”或省掉“一”写成“漫开股凉气/晃开条缝”）。对白要说带代词与自然语气词（“的、了、呢、吧、啊、嘛”）的完整日常人话，不用“四字+四字”小品式压缩金句；正常使用“他说/他问：”或简短动作引出对白（不用“××地道：”或冒号前态度说明书），每场约 10–14 段，让 2–3 处独立短对白与百字松弛叙事大段自然交替，不用网文熟语和独立“……”纯标点段。',
   '只返回 JSON 对象，manuscript 字段为连续正文。直接起稿，不使用工具。',
 ].join('\n')
 
-function scenePlanForDraft(scene, exactEnding) {
+const GEMINI_META_RULE_CLAUSE_RE = /(?:执行优先级|执行顺序|执行依据|停止条件|AI\s*检测|朱雀|检测标记|最小有效修改|跨对话交接|版本管理|新稿默认按候选|待判断材料|保护事实的最小清单|E0[1-4]|来源与转交|仅作复核入口|不无限抛光|不直接覆盖正文|不自动覆盖)/u
+// Substantive story, character, plot, or craft constraints must ALWAYS be kept conservatively.
+const SUBSTANTIVE_WRITING_RE = /(?:泄露|暴露|隐藏|主角|角色|人物|情节|伏笔|设定|秘密|身份|视角|对白|旁白|节奏|口吻|文风|轻喜剧|白描|字数|净汉字|篇幅|章末|钩子|喜剧|恐怖|吐槽|幕后黑手|不得死|活下来|生死|结局|凶手|线索)/u
+const META_PHRASE_SCRUB_RE = /(?:最新)?已采用设定|现稿设定|通用规则|作者(?:当前)?(?:明确)?要求|认可(?:正文)?样本/gu
+// Only clauses composed almost exclusively of editorial/workflow meta terminology are stripped.
+// Any mixed clause carrying concrete objects, characters, timing, or action rules is kept by default.
+const PURE_PROCESS_TERMS_RE = new RegExp([
+  '(?:最新)?已采用设定', '现稿设定', '通用规则', '作者(?:当前)?(?:明确)?要求', '认可(?:正文)?样本',
+  '执行依据', '执行优先级', '执行顺序', '优先级', '停止条件', 'AI\\s*检测标记', 'AI\\s*检测', '检测标记',
+  '朱雀', '复核入口', '审查', '精修', '修订', '复核', '检查', '检测', '并行', '定稿',
+  '最小有效修改', '不无限抛光', '跨对话交接', '版本管理', '新稿默认按候选', '候选版本',
+  '不直接覆盖正文', '不自动覆盖', '待判断材料', '保护事实的最小清单', '来源与转交', 'E0[1-4]',
+  '此条与', '本条与', '此条', '本条', '仅作', '后再', '遵守', '遵循', '详见', '参考',
+  '高于', '优先于', '为主', '为准', '交接', '流程', '规则', '条款', '保存', '默认',
+].join('|'), 'gu')
+
+function isPureProcessClause(clause = '') {
+  const clean = clause.replace(/^[\d一二三四五六七八九十]+[.、)）]\s*/u, '').trim()
+  if (!clean) return false
+  if (!GEMINI_META_RULE_CLAUSE_RE.test(clean)) return false
+  const withoutMetaBoilerplate = clean.replace(META_PHRASE_SCRUB_RE, '')
+  if (SUBSTANTIVE_WRITING_RE.test(withoutMetaBoilerplate)) return false
+  // Default-keep rule: strip pure workflow terms + punctuation/function words; if >= 2 real Han
+  // characters remain (e.g. "只能使用红色钥匙打开铁门" or "许照必须在雨夜抵达"), keep the clause.
+  const residual = clean
+    .replace(PURE_PROCESS_TERMS_RE, '')
+    .replace(/[与和及的了时后再为按以在对于并仅只待先可须应]/gu, '')
+    .replace(/[^\u3400-\u4dbf\u4e00-\u9fff]/gu, '')
+  return residual.length < 2
+}
+
+// Strip only pure editorial/review/workflow process clauses during Gemini first-drafting
+// at clause granularity so substantive author writing constraints on the same line are preserved.
+export function compactStyleForGeminiDraft(text = '') {
+  const source = String(text || '').trim()
+  if (!source) return ''
+  const lines = source.split(/\r?\n/)
+  const keptLines = []
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed) {
+      keptLines.push('')
+      continue
+    }
+    const bracketHeader = trimmed.match(/^【([^】]+)】$/u)
+    if (bracketHeader && isPureProcessClause(bracketHeader[1])) continue
+    if (!GEMINI_META_RULE_CLAUSE_RE.test(trimmed)) {
+      keptLines.push(line)
+      continue
+    }
+    const parts = trimmed.match(/[^；;。！？]+[；;。！？]?/gu) || [trimmed]
+    const surviving = parts.flatMap(part => {
+      if (isPureProcessClause(part)) return []
+      // Also trim a trailing comma clause only if that trailing sub-clause is 100% pure process
+      // (e.g. "不得提前暴露幕后黑手，待朱雀检测后再定稿。" -> keeps "不得提前暴露幕后黑手。").
+      const commaParts = part.match(/[^，,]+[，,]?/gu) || [part]
+      if (commaParts.length > 1 && isPureProcessClause(commaParts.at(-1))) {
+        const endPunct = part.match(/[；;。！？]$/u)?.[0] || '。'
+        const keptHead = commaParts.slice(0, -1).join('').replace(/[，,]+$/u, '') + endPunct
+        return keptHead.trim() ? [keptHead] : []
+      }
+      return [part]
+    })
+    if (surviving.length) {
+      const rebuilt = surviving.join('').replace(/[；;]$/u, '。').trim()
+      if (rebuilt) keptLines.push(rebuilt)
+    }
+  }
+  const compact = keptLines.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+  return compact || source
+}
+
+function scenePlanForDraft(scene, exactEnding, handoff = '') {
   const line = (label, value) => value && `${label}：${typeof value === 'string' ? value : JSON.stringify(value)}`
   const list = (label, values) => Array.isArray(values) && values.length
     ? `【${label}】\n${values.map(value => '- ' + value).join('\n')}` : line(label, values)
@@ -52,12 +125,33 @@ function scenePlanForDraft(scene, exactEnding) {
     list('本场须发生的事', Array.isArray(scene.actionBeats) ? events : scene.actionBeats),
     list('读者需要知道的背景，放进现场有用的地方', background),
     list('本场人物获得的信息', scene.knowledgeChanges),
+    handoff && `【相邻场景的已确认交接】\n${handoff}\n这只是连续性约束，不提前描写下一场；本场若明确相关物件名称或状态，应与已确认信息一致，无需提前命名。无法确定关联时遵循本场原计划。`,
     line('作者指定的收尾原句', exactEnding),
     '【作者备忘，影响取舍和连续性】',
     line('本场的写作目的', scene.goal),
     list('衔接和信息边界', scene.continuityRisks),
     Object.keys(extra).length > 0 && line('场景补充', extra),
   ].filter(Boolean).join('\n')
+}
+
+function adjacentEntryHandoff(scene = {}, next = {}, worldLedger = null) {
+  const entry = typeof next.entryState === 'string' ? next.entryState : ''
+  const exit = typeof scene.exitState === 'string' ? scene.exitState : ''
+  if (!entry || !exit) return ''
+  const currentPov = String(scene.pov || '').split(/[（(]/u)[0].trim()
+  const nextPov = String(next.pov || '').split(/[（(]/u)[0].trim()
+  if (!currentPov || currentPov !== nextPov) return ''
+  const clauses = entry.split(/[，,；;。！？\n]/u).map(text => text.trim()).filter(Boolean)
+  const ledger = (worldLedger?.characters || []).find(character => character.character === currentPov)
+  const facts = [...(ledger?.possessions || []), ...(ledger?.knows || [])]
+    .filter(value => typeof value === 'string' && value.length >= 2 && value.length <= 40)
+  const relevant = clauses.filter(clause => {
+    if (facts.some(fact => exit.includes(fact) && clause.includes(fact))) return true
+    return /(?:药单|处方|药方)/u.test(exit)
+      && !/(?:替|帮|给).{1,12}(?:买|购买|取|领取)/u.test(clause)
+      && /(?:药房|药店).{0,20}(?:买|购买|取|领取).{0,20}(?:药|口服液|胶囊|片剂)/u.test(clause)
+  }).slice(0, 2)
+  return relevant.map(clause => `下一场入口：${clause}`).join('\n')
 }
 
 function clipText(value, limit = 260) {
@@ -126,7 +220,13 @@ export function buildSceneFactPack({ input = {}, scene = {}, worldLedger = null,
   if (matchedCharacters.length) {
     const lines = matchedCharacters.map(character => {
       const compact = pickCompactFields(character.data || character, choiceLedDraft ? DRAFT_CHARACTER_FIELDS : SCENE_CHARACTER_FIELDS, 200)
-      return `${character.title}：${Object.keys(compact).length ? JSON.stringify(compact) : '已确认出场人物'}`
+      if (!Object.keys(compact).length) return `${character.title}：已确认出场人物`
+      if (choiceLedDraft) {
+        // Natural-language note instead of raw JSON key-value pairs so Gemini won't recite bio fields verbatim.
+        const summary = Object.values(compact).join('；')
+        return `${character.title}（背景护栏，仅防写错，禁止在开场或对白里主动复述户口本）：${summary}`
+      }
+      return `${character.title}：${JSON.stringify(compact)}`
     })
     sections.push('本场人物约束（不作为自动角色知情）：\n' + lines.join('\n'))
   }
@@ -222,9 +322,13 @@ export function compileChapterScene({ input, scenes, index, previousEnding, prec
   const sample = selectSceneSample(library, input, scene)
   const styles = input.promptContext?.style?.sources || []
   const voice = [...new Set([input.project.style, ...styles.map(s => s.text)].filter(Boolean)
-    .map(style => selectReferenceStyle(style, sceneInput)))]
+    .map(style => selectReferenceStyle(style, sceneInput))
+    .map(style => choiceLedDraft ? compactStyleForGeminiDraft(style) : style)
+    .filter(Boolean))]
   const styleSettings = styles.filter(s => Object.keys(s.style || {}).length).map(s => JSON.stringify(s.style))
-  const writingRequirements = input.promptContext?.addons?.map(addon => addon.content).filter(Boolean) || []
+  const writingRequirements = (input.promptContext?.addons?.map(addon => addon.content).filter(Boolean) || [])
+    .map(text => choiceLedDraft ? compactStyleForGeminiDraft(text) : text)
+    .filter(Boolean)
   // Select from complete accepted prose, then remove any foreign reference quote.
   const history = sceneHistory(preceding || '', precedingScenes)
   const redact = text => {
@@ -245,7 +349,7 @@ export function compileChapterScene({ input, scenes, index, previousEnding, prec
     previous: redact((previousEnding || '').slice(-1800)),
     reference: voicePassage(sample ? [sample] : []),
     title: `《${input.project.title}》第${chapter.chapter_no}章《${chapter.title}》 · ${location}`,
-    plan: choiceLedDraft ? scenePlanForDraft(scene, exactEnding) : '【本场计划】\n' + JSON.stringify(scene),
+    plan: choiceLedDraft ? scenePlanForDraft(scene, exactEnding, adjacentEntryHandoff(scene, scenes[index + 1], worldLedger)) : '【本场计划】\n' + JSON.stringify(scene),
     planFirst: choiceLedDraft,
     instructions: [...writingRequirements,
       choiceLedDraft
@@ -253,7 +357,9 @@ export function compileChapterScene({ input, scenes, index, previousEnding, prec
         : '场景计划中必须发生的事件、物件、状态和知情边界需要兑现；示例台词、比喻与建议动作帮助理解意图，除作者明确要求保留的内容外可重新设计。文风按项目、分卷、章节顺序继承，冲突时章节明确要求优先，其次分卷。',
       input.sceneInstruction && '【作者本次要求】\n' + input.sceneInstruction],
     directions: [
-      choiceLedDraft ? '需要展开时，多写人物怎样听懂、回避或临时改变决定。开场已有的事实只在被用到时交代。越过这次变化之后，按出口状态自然收住。' : input.proseDirection,
+      choiceLedDraft
+        ? [input.proseDirection, '需要展开时，多写人物怎样听懂、回避或临时改变决定。开场已有的事实只在被用到时交代。越过这次变化之后，按出口状态自然收住。'].filter(Boolean).join('\n')
+        : input.proseDirection,
       budget && `【篇幅】全章目标 ${targetLength} 个中文字，已写 ${written} 字。本场以 ${budget.target} 个中文字为中心，标点、空格不计。把篇幅用在改变判断的经过、人物的反应和选择的后果；过场从简。`,
       final ? '【章末收束】从本场计划和前文找出本章有了着落的那件事。用人物当下做出的一个选择、动作、一句有后果的话或已经可见的变化把它写实。需要留白时停在那一刻。计划留给下一章的事仍留在那里，结尾避免重述感悟或罗列日后打算。'
         : '在本场计划的落点交给下一场，省去章末式总结。',
@@ -263,7 +369,7 @@ export function compileChapterScene({ input, scenes, index, previousEnding, prec
   const messages = fitted.messages
   if (history !== (preceding || '')) fitted.diagnostics.shortened.push('earlierScenes')
   return { messages, recalledClues: fitted.clues.map(({ id, title, sourceNo, quote, kind = 'card' }) => ({ id, title, sourceNo, quote, kind })), contextDiagnostics: fitted.diagnostics, scene: { number: index + 1, count: scenes.length, title, budget, ...(choiceLedDraft && { draftProfile: input.sceneDraftProfile }) },
-    voiceSamples: fitted.referenceSent ? [{ title: sample.title, label: sample.label, use: sample.use, scenes: [location] }] : [],
+    voiceSamples: fitted.referenceSent && sample ? [{ title: sample.title, label: sample.label, use: sample.use, scenes: [location] }] : [],
     referenceRules: sentReferenceRules(messages), promptHash: createHash('sha256').update(JSON.stringify(messages)).digest('hex'),
     estimatedChars: messages.reduce((n, m) => n + m.content.length, 0) }
 }

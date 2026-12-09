@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chapterWritingScenes, compileChapterScene } from '../electron/chapter-scene-writing.js'
+import { chapterWritingScenes, compactStyleForGeminiDraft, compileChapterScene } from '../electron/chapter-scene-writing.js'
 import { GEMINI_SCENE_DRAFT_PROFILE, geminiDraftProfile } from '../electron/gemini-draft.js'
 
 test('each draft request includes only its scene, applicable prose and preceding story', () => {
@@ -148,7 +148,85 @@ test('Codex 起稿仍保留原角色资料、认可样本、场景计划和篇�
   assert.match(prompt, /秘密留作叙事依据/)
   assert.match(prompt, /过去已认可的片段/)
   assert.match(prompt, /本场以 2100 个中文字为中心/)
-  assert.doesNotMatch(prompt, /【本场怎样发生变化】|【读者需要知道的背景/)
+  assert.doesNotMatch(prompt, /【本场怎样发生变化】|【读者需要知道的背景|白描与短接话节奏锚点/)
+})
+
+test('Gemini 起稿分句精简仅剔除纯流程条款（保留同行作者写作规则）、真正接通 proseDirection 且无样本时不注入固定对白，Codex 不受影响', () => {
+  const mixedStyle = [
+    '【执行依据与优先级】',
+    '1. 执行顺序：作者要求 > 已采用设定 > 通用规则。',
+    '执行顺序：主角不得死，最后必须活下来。',
+    '执行顺序：只能使用红色钥匙打开铁门。',
+    'AI检测：许照必须在雨夜抵达，不允许天亮出发。',
+    '禁止泄露主角的真实身份；此条与 E01 检查并行。',
+    '修订时必须保留主角的秘密身份并遵守 E01。',
+    '不得提前暴露幕后黑手，待朱雀检测后再定稿。',
+    '轻喜剧都市灵异，短接话与白描推进。',
+    '7. 审查、精修与停止条件（E01–E04）：AI检测标记仅作复核入口。',
+  ].join('\n')
+  const compacted = compactStyleForGeminiDraft(mixedStyle)
+  assert.match(compacted, /执行顺序：主角不得死，最后必须活下来/)
+  assert.match(compacted, /执行顺序：只能使用红色钥匙打开铁门/)
+  assert.match(compacted, /AI检测：许照必须在雨夜抵达，不允许天亮出发/)
+  assert.match(compacted, /禁止泄露主角的真实身份/)
+  assert.match(compacted, /修订时必须保留主角的秘密身份并遵守 E01/)
+  assert.match(compacted, /不得提前暴露幕后黑手/)
+  assert.match(compacted, /轻喜剧都市灵异/)
+  assert.doesNotMatch(compacted, /此条与 E01 检查并行|作者要求 > 已采用设定|停止条件|仅作复核入口|待朱雀检测后再定稿/)
+
+  const scenes = [{ title: '心理科门诊', pov: '林昼', presentCharacters: ['林昼'], turn: '医生拒开住院单', exitState: '林昼揣走观察单' }]
+  const baseInput = {
+    project: { title: '我，拆鬼就变强', style: mixedStyle },
+    chapter: { chapter_no: 1, title: '或许这小子，真该转院……' },
+    planningCenter: { characters: [{ title: '林昼', data: { identity: '18岁高三生', voice: '直男务实短句' } }] },
+  }
+  const gemProfile = geminiDraftProfile({ task: 'chapter', intent: 'draft', sourceMode: 'plan', provider: 'antigravity', model: 'gemini-4-neon', sceneCount: 1 })
+  const geminiCompiled = compileChapterScene({
+    input: { ...baseInput, ...gemProfile, proseDirection: `${gemProfile.proseDirection}\nUNIQUE_GEMINI_MARKER_9421` },
+    scenes, index: 0, preceding: '',
+  })
+  const geminiPrompt = geminiCompiled.messages[1].content
+  assert.match(geminiPrompt, /禁止泄露主角的真实身份/)
+  assert.match(geminiPrompt, /主角不得死，最后必须活下来/)
+  assert.match(geminiPrompt, /只能使用红色钥匙打开铁门/)
+  assert.match(geminiPrompt, /许照必须在雨夜抵达，不允许天亮出发/)
+  assert.match(geminiPrompt, /UNIQUE_GEMINI_MARKER_9421/)
+  assert.match(geminiPrompt, /一般 6–22 字/)
+  assert.match(geminiPrompt, /背景护栏，仅防写错/)
+  assert.doesNotMatch(geminiPrompt, /此条与 E01 检查并行|作者要求 > 已采用设定|"identity":|老钟|车板|麻绳|白描与短接话节奏锚点/)
+  assert.deepEqual(geminiCompiled.voiceSamples, [])
+
+  const codexPrompt = compileChapterScene({
+    input: baseInput,
+    scenes, index: 0, preceding: '',
+  }).messages[1].content
+  assert.match(codexPrompt, /执行顺序/)
+  assert.match(codexPrompt, /禁止泄露主角的真实身份/)
+  assert.match(codexPrompt, /"identity":"18岁高三生"/)
+  assert.doesNotMatch(codexPrompt, /老钟|车板|麻绳/)
+})
+
+test('Gemini 仅在相邻场明确关联时发送入口事实，不引入后续剧情', () => {
+  const scenes = [
+    { title: '诊室', pov: '周晴（限知）', exitState: '周晴拿着药单离开。' },
+    { title: '街口', pov: '周晴', entryState: '周晴在药房买了安神口服液，随后发现门外有人跟踪。', turn: '陌生人拦住周晴' },
+  ]
+  const input = { project: { title: '试书' }, chapter: { chapter_no: 1, title: '第一章' }, sceneDraftProfile: GEMINI_SCENE_DRAFT_PROFILE }
+  const prompt = compileChapterScene({ input, scenes, index: 0, preceding: '' }).messages
+  assert.match(prompt[0].content, /角色眼下必须说给对方的信息/)
+  assert.match(prompt[1].content, /下一场入口：周晴在药房买了安神口服液/)
+  assert.doesNotMatch(prompt[1].content, /门外有人跟踪|陌生人拦住周晴/)
+  const other = structuredClone(scenes)
+  other[1].pov = '另一人'
+  assert.doesNotMatch(compileChapterScene({ input, scenes: other, index: 0 }).messages[1].content, /相邻场景的已确认交接/)
+  other[1].pov = '周晴'
+  other[1].entryState = '周晴到药店买纸巾，回家。'
+  assert.doesNotMatch(compileChapterScene({ input, scenes: other, index: 0 }).messages[1].content, /相邻场景的已确认交接/)
+  other[1].entryState = '周晴在药店替母亲买了感冒药。'
+  assert.doesNotMatch(compileChapterScene({ input, scenes: other, index: 0 }).messages[1].content, /相邻场景的已确认交接/)
+  const ledgerScenes = [{ pov: '周晴', exitState: '周晴带走铜扣。' }, { pov: '周晴', entryState: '周晴把铜扣放在柜台。' }]
+  const ledger = { characters: [{ character: '周晴', possessions: ['铜扣'] }] }
+  assert.match(compileChapterScene({ input, scenes: ledgerScenes, index: 0, worldLedger: ledger }).messages[1].content, /周晴把铜扣放在柜台/)
 })
 
 test('scene writing checkpoints completed scenes and resumes from the failed scene on retry', async () => {

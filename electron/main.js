@@ -5,7 +5,7 @@ import { PROMPT_SNAPSHOT_SCHEMA_VERSION } from './prompt-templates.js'
 import { loadSceneForeshadows, createManuscriptRecall } from './scene-foreshadow.js'
 import { chapterWritingScenes, compileChapterScene } from './chapter-scene-writing.js'
 import { loadWorldStateBeforeChapter } from './world-state-ledger.js'
-import { geminiDraftProfile } from './gemini-draft.js'
+import { GEMINI_PROSE_DIRECTION, geminiDraftProfile, geminiProsePolishConfig } from './gemini-draft.js'
 import { selectVoiceSamples, voicePassage } from './reference-voice.js'
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, safeStorage } from 'electron'
 import { createReaderPublisher } from './reader-publisher.js'
@@ -450,11 +450,21 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
   const configuredLength = manuscriptLengthRange(run.modelRoutes?.targetLength)
   const scenes = chapterWritingScenes({ task: step.task, intent, chapter }, agentProvider, step)
   const geminiDraft = geminiDraftProfile({
-    task: step.task, sourceMode: inlineAction?.sourceMode, provider: agentProvider,
+    task: step.task, intent, sourceMode: inlineAction?.sourceMode, provider: agentProvider,
     model: codexModel, sceneCount: scenes.length, lengthRange: configuredLength, instruction: inlineAction?.instruction,
     revision: extra.collaborativeRepair || inlineAction?.revision || inlineAction?.patchSource || inlineAction?.conversationMode === 'discuss',
   })
   const lengthRange = geminiDraft?.lengthRange ?? configuredLength
+  const geminiPolish = geminiProsePolishConfig({
+    task: step.task,
+    provider: agentProvider,
+    model: codexModel,
+    patchSource: Boolean(localRevision),
+    conversationMode: inlineAction?.conversationMode,
+    chapter,
+    instruction: inlineRevision?.instruction || inlineAction?.instruction || step.input?.instruction || '',
+    lengthRange,
+  })
   const foreshadows = scenes.length ? loadSceneForeshadows(openDatabase(), run.projectId, chapter.chapter_no) : []
   const previousChapters = new Map(scenes.length ? workspace.chapters.filter(c => c.chapter_no < chapter.chapter_no).map(c => [c.chapter_no, c.manuscript]) : [])
   const recallManuscript = scenes.length ? createManuscriptRecall(previousChapters, planningCenter?.characters?.map(c => c.title)) : null
@@ -656,7 +666,7 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
       currentValue: '', nearbyContext: JSON.stringify({ genre: workspace.project.genre, idea: workspace.project.idea }),
       boundaries: '同时生成故事前提、阅读承诺、核心冲突、主角、关键世界硬规则和总纲；字段必须具体、可判定且能转化为人物行动。',
     } : inlineAction ? inlinePlanningInput({ step, workspace, planningCenter, chapter }) : undefined,
-    instruction: [...baseInstructionParts, inlineRevisionInstruction, geminiDraft?.proseDirection,
+    instruction: [...baseInstructionParts, inlineRevisionInstruction, geminiDraft?.proseDirection || (geminiPolish ? GEMINI_PROSE_DIRECTION : ''),
       extra.collaborativeRepair ? '仅修复作者勾选的问题；保留其他情节、人物声音、有效句子和结局。返回完整候选正文。' : ''].filter(Boolean).join('\n'),
   }
   const sceneTemplate = scenes.length ? normalizedTemplate(step.task, promptContext) : null
@@ -745,13 +755,7 @@ async function prepareCodexPrompt({ run, step, extra = {} }) {
   })
   return {
     sceneCount: scenes.length,
-    ...(geminiDraft && { prosePolish: {
-      ending: chapter.card?.ending || chapter.scenePlan?.scenes?.at(-1)?.exitState || '',
-      instruction: inlineAction?.instruction || '',
-      minimum: lengthRange?.minimum || 0,
-      maximum: lengthRange?.maximum || 0,
-      protectedText: chapter.card?.boundaryMode === 'exact' ? [chapter.card.ending] : [],
-    } }),
+    ...(geminiPolish && { prosePolish: geminiPolish }),
     prepareScene: scenes.length ? (index, preceding, retryOfId, lengthDraft, precedingScenes) => {
       const sceneTitle = `${displayTitle} · 第${index + 1}场 ${String(scenes[index].title || `场景 ${index + 1}`).slice(0, 120)}`
       const snapshot = compileChapterScene({ input: promptInput, scenes, index, previousEnding, preceding, precedingScenes, lengthDraft, foreshadows, recallManuscript, previousManuscript: no => previousChapters.get(no),
@@ -1435,10 +1439,20 @@ async function runGenerationTask(event, payload = {}, { retryOfId = '', benchmar
       '待保存题材优先于正式项目旧题材；只为当前表单字段生成候选。',
     ].join('\n'),
   } : longContext
+  const effectiveTaskProvider = isTaskAgent(modelProfile?.provider) ? taskAgentProviderName(modelProfile.provider) : modelProfile?.provider
+  const geminiTaskPolish = geminiProsePolishConfig({
+    task: payload.task,
+    provider: effectiveTaskProvider,
+    model: modelProfile?.model,
+    chapter,
+    instruction: payload.instruction || '',
+    lengthRange: manuscriptLengthRange(frozenRun?.modelRoutes?.targetLength || payload.targetLength),
+  })
   const generationInput = {
     ...payload,
+    ...(geminiTaskPolish && { prosePolish: geminiTaskPolish }),
     protectedPassages: rewriteProtectedPassages(payload.task, intent, workspace.project.id, chapter),
-    instruction: [payload.instruction, zhuqueRepair?.instruction].filter(Boolean).join('\n'),
+    instruction: [payload.instruction, zhuqueRepair?.instruction, geminiTaskPolish && GEMINI_PROSE_DIRECTION].filter(Boolean).join('\n'),
     repairIssues: zhuqueRepair?.issues || payload.repairIssues,
     chapterStateMode: frozenRun?.modelRoutes?.chapterStateMode,
     intent,
