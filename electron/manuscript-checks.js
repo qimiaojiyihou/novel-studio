@@ -14,6 +14,9 @@ const CLICHE_REACTION_RE = /死一般的寂静|落针可闻|大脑[^\n，。]{0,
 const TELEGRAPHIC_ACTION_RE = /顿止|急撤|暴起|骤灭|直奔|通体|半毫|当即|硬挣|暗拧|重撞|狠拍|狠刮|直透|直灌|直钻|直往|定定|寸寸|森白|腐腥|反箍|箍死|咬死|骤亮|骤暗|暴涨|冷瞳|分毫|纹丝不动/gu
 const WEBNOVEL_COLLOCATION_RE = /虎口发麻|双膝发软|滚出[^\n，。]{0,6}低吼|骨缝里渗|晃成(?:了)?重影|顺着[^\n，。]{1,8}往下滑|歪头栽倒|没了知觉|青黑手指|扁平指骨|惨白齿尖|金属利齿|黑亮金属丝|腥凉黑气|颈侧血管|化(?:成|作)一股[^\n，。]{0,6}黑流|最后一丝黑流|涌出的热血|暗绿锈屑|黄铜残渣|一口气顶在嗓子眼|刺鼻白气|抽搐的右腕|冰凉的金属齿|散了架|黑了干净/gu
 const BYSTANDER_RECAP_RE = /(?:往常|按说|平时)[^。！？]{1,28}(?:活人|常人|屋里的人)[^。！？]{1,36}(?:还真没(?:见过|碰见过)|哪见过|头一回|早该吓得)|吓唬过不少活人[^。！？]{1,36}还真没(?:见过|碰见过)|这么一个[^，。！？]{2,14}又[^，。！？]{2,14}的(?:人|小子|苗子)|都到了这个份上[^。！？]{1,24}没一点害怕/gu
+const INDIRECT_SPEECH_SYNOPSIS_RE = /(?:解释|改口|摇头|点头|回答|开口|追问|反问|应声)说(?:自己|这|那|不用|不至于)?|摇(?:了)?摇头[，,]?说(?:这|那|不用|不要)|点(?:了)?点头[，,]?说(?:这|那|行|可以)|(?:如实)?告诉对方|说自己(?:也|稳在|没|不|只是)|问(?:对方|老人|老头|医生|主任|大夫|他|她)[^\n“”，。]{0,6}(?:到底|是不是|能不能|要不要|怎么)|(?:看着[^\n“”，。]{1,4})?问[，,](?:那|这)?(?:他|她|你)?(?:是不是|能不能|要不要|到底)|又问了一遍[，,]?(?:是不是|能不能)?|只说(?:不用|不要|行|可以|没事)/gu
+const ESSAY_SYNOPSIS_RE = /如实告诉|打量了对方|告诉对方|一点波澜都没有|生不出怕来|情绪钝一点|受力问题|专门去[^\n，。]{2,10}试了一回|这钱花得实在有点亏|简直是要他的命/gu
+const MOTIVE_TAIL_RE = /[，,](?:免得弄丢了白花|他可没打算再挨一回宰|好往外推高价货|还能省下买[^。！？]{1,8}的钱|觉得这钱花得实在有点亏)[^。！？]*。/gu
 const FORMAL_PSEUDO_VERNACULAR_RE = /随之|终究|整具|全教|蹿出来|迎面照着/gu
 const PRE_COLON_META_TAG_RE = /(?:端着[^\n，。：:]{1,10}|嘴上还在[^\n，。：:]{1,8}|还在替[^\n，。：:]{1,10}|盘算着[^\n，。：:]{1,10}|满口嫌弃|还嫌弃了一句|口气跟[^\n，。：:]{2,12}没两样|比[^\n，。：:]{1,8}还急)[：:]\s*“/gu
 const MICRO_MEASURE_RE = /半寸|半毫|半拍|分毫|两寸|一寸|半分|半尺|九十度|五厘米|两毫米|四毫米/gu
@@ -74,6 +77,9 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
   const telegraphicHits = (para.match(TELEGRAPHIC_ACTION_RE) || []).length
   const collocationHits = (para.match(WEBNOVEL_COLLOCATION_RE) || []).length
   const bystanderRecapHits = (para.match(BYSTANDER_RECAP_RE) || []).length
+  const indirectSynopsisHits = (para.match(INDIRECT_SPEECH_SYNOPSIS_RE) || []).length
+  const essaySynopsisHits = (para.match(ESSAY_SYNOPSIS_RE) || []).length
+  const motiveTailHits = (para.match(MOTIVE_TAIL_RE) || []).length
   const formalHits = (para.match(FORMAL_PSEUDO_VERNACULAR_RE) || []).length
   const preColonMetaHits = (para.match(PRE_COLON_META_TAG_RE) || []).length
   const microHits = (para.match(MICRO_MEASURE_RE) || []).length
@@ -116,6 +122,9 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
   if (telegraphicHits) risk += telegraphicHits * 1.35
   if (collocationHits) risk += collocationHits * 1.45
   if (bystanderRecapHits) risk += bystanderRecapHits * 1.85
+  if (indirectSynopsisHits) risk += indirectSynopsisHits * 1.55
+  if (essaySynopsisHits) risk += essaySynopsisHits * 0.95
+  if (motiveTailHits) risk += motiveTailHits * 1.05
   if (formalHits) risk += formalHits * 0.9
   if (preColonMetaHits) risk += preColonMetaHits * 1.6
   if (microHits >= 2) risk += (microHits - 1) * 1.1
@@ -128,8 +137,10 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
   else if (modHits === 1 && ticHits === 1) risk += 0.9
   if (commaHeavy) risk += 1.4
   if (memePunct) risk += 1.4
-  // Natural colloquial discourse markers soften borderline mechanical feel
-  if (discourseHits > 0 && clicheHits === 0 && telegraphicHits <= 1) risk = Math.max(0, risk - discourseHits * 0.6)
+  // Natural colloquial discourse markers soften borderline mechanical feel (except when synopsis/motive-tail flags hit)
+  if (discourseHits > 0 && clicheHits === 0 && telegraphicHits <= 1 && indirectSynopsisHits === 0 && essaySynopsisHits === 0 && motiveTailHits === 0) {
+    risk = Math.max(0, risk - discourseHits * 0.6)
+  }
 
   let hotspot = null
   if (hasOpeningDump) {
@@ -194,6 +205,24 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
       paragraph: para,
       reason: '切换旁观/反派视角时使用了网文 AI 典型的“往常活人早吓哭了，还真没见过…”反差套话、前文动作清单复盘或“这么一个A又B的人”大纲人设总结，极易在朱雀中被单段标为疑似 AI。',
       instruction: '彻底删掉“往常碰上的活人多半…还真没见过…”对比套话、对刚发生动作的1-2-3复盘以及“这么一个不怕死又…”的人设总结句；只写对方当下观察到的一个具体反常细节（如对方呼吸还挺稳、眼神还在瞄零件）并直接做出下一步反应。',
+    }
+  } else if (indirectSynopsisHits > 0) {
+    hotspot = {
+      kind: 'indirect-speech-synopsis',
+      severity: 3,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: '把本该当场你来我往的对手戏台词压成了“解释说自己…/摇头说…/问是不是…/只说不用/告诉对方”这类间接引语转述梗概，极易在朱雀中被整段判为大纲扩写疑似 AI。',
+      instruction: '把间接转述拆回带引号（“……”）的现场直接对白交锋（可用双换行 \\n\\n 拆成 2–5 个短促来回段落，说带代词与语气词的日常活话），把“老人/对方/如实告诉/受力问题”换成贴合人物身份的口语词（如“老头”）和具体零件手艺细节，删掉段尾“免得白花钱/实在有点亏/省下买…的钱”等重复解释动机的尾句。',
+    }
+  } else if (essaySynopsisHits > 0 || motiveTailHits > 0) {
+    hotspot = {
+      kind: 'essay-motive-explanation',
+      severity: 2,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: '使用了“如实告诉/打量了对方/一点波澜都没有/受力问题/实在有点亏”等作文式概括词，或在动作已显出算计后又补一句解释动机的尾句（E03）。',
+      instruction: '删去“免得弄丢白花…/还能省下…/实在有点亏/没打算再挨宰”等心理动机总结句（动作演完即止），把空泛抽象词换成具体物件零件或实在触感，旁白称谓贴合视角人物日常口语（如叫“老头”不用书面“老人/对方”）。',
     }
   } else if (collocationHits > 0 || preColonMetaHits > 0 || formalHits >= 2) {
     hotspot = {
@@ -262,6 +291,8 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
     soundHits,
     simileHits,
     discourseHits,
+    indirectSynopsisHits,
+    sentCount: paraSents.length,
     hotspot,
   }
 }
@@ -292,26 +323,63 @@ export function analyzeProseFingerprints(text = '') {
 
   // Detect cross-paragraph repetition of fixed cognitive/reversal frames (e.g. repeating "起先…谁知道…心想…" >= 3 times)
   const frameTrackers = [
-    { label: '起先', re: /起先/u },
-    { label: '谁知道', re: /谁知道|哪知道/u },
-    { label: '心想', re: /心想|心里想/u },
-    { label: '黑漆漆', re: /黑漆漆|黑颜色的/u },
+    { label: '起先', re: /起先/u, minHits: 3 },
+    { label: '谁知道', re: /谁知道|哪知道/u, minHits: 3 },
+    { label: '心想', re: /心想|心里想/u, minHits: 3 },
+    { label: '黑漆漆', re: /黑漆漆|黑颜色的/u, minHits: 3 },
+    { label: '老人', re: /老人/u, minHits: 6 },
   ]
   for (const tracker of frameTrackers) {
     const hitIndices = []
     paragraphs.forEach((p, idx) => { if (tracker.re.test(p)) hitIndices.push(idx) })
-    if (hitIndices.length >= 3) {
+    if (hitIndices.length >= tracker.minHits) {
       for (const idx of hitIndices.slice(1)) {
         const item = scoredParagraphs[idx]
-        item.risk += 1.1
+        item.risk += tracker.label === '老人' ? 0.55 : 1.1
         if (!item.hotspot) {
           item.hotspot = {
             kind: 'repeated-discourse-template',
             severity: 2,
             paragraphIndex: idx,
             paragraph: paragraphs[idx],
-            reason: `全章重复使用“${tracker.label}”认知转折句架达 ${hitIndices.length} 次，跨段句式自相似过高。`,
-            instruction: '删掉显式的“起先以为/谁知道/心想”套壳词，改用自由间接引语直接顺着叙述眼下的盘算与变化，不复读相同句架。',
+            reason: tracker.label === '老人'
+              ? `全章重复使用书面泛称“老人”达 ${hitIndices.length} 次，偏离视角人物日常口语腔。`
+              : `全章重复使用“${tracker.label}”认知转折句架达 ${hitIndices.length} 次，跨段句式自相似过高。`,
+            instruction: tracker.label === '老人'
+              ? '按视角人物口语身份改称“老头/这老头/那老头”或直接用“他”承接，去掉作文式“老人/对方”泛称。'
+              : '删掉显式的“起先以为/谁知道/心想”套壳词，改用自由间接引语直接顺着叙述眼下的盘算与变化，不复读相同句架。',
+          }
+        }
+      }
+    }
+  }
+
+  const indirectSynopsisCount = scoredParagraphs.reduce((sum, item) => sum + (item.indirectSynopsisHits || 0), 0)
+  const narrIndices = []
+  paragraphs.forEach((p, idx) => {
+    if (!/^“[^”]+”$/u.test(p)) narrIndices.push(idx)
+  })
+  let narrParaCV = 0.5
+  let threeSentNarrRatio = 0
+  if (narrIndices.length >= 10) {
+    const narrLens = narrIndices.map(idx => scoredParagraphs[idx].paraChars)
+    const narrMean = narrLens.reduce((a, b) => a + b, 0) / narrLens.length
+    const narrSd = Math.sqrt(narrLens.reduce((a, b) => a + (b - narrMean) ** 2, 0) / narrLens.length)
+    narrParaCV = narrMean > 0 ? narrSd / narrMean : 0
+    const threeSentIndices = narrIndices.filter(idx => scoredParagraphs[idx].sentCount === 3)
+    threeSentNarrRatio = threeSentIndices.length / narrIndices.length
+    if (threeSentNarrRatio >= 0.55 || (narrParaCV < 0.26 && threeSentNarrRatio >= 0.42)) {
+      let tagged = 0
+      for (const idx of threeSentIndices) {
+        if (!scoredParagraphs[idx].hotspot && tagged < 3) {
+          tagged++
+          scoredParagraphs[idx].hotspot = {
+            kind: 'three-sentence-block-monotony',
+            severity: 1,
+            paragraphIndex: idx,
+            paragraph: paragraphs[idx],
+            reason: `全章 ${(threeSentNarrRatio * 100).toFixed(0)}% 的叙事段均为“三句式等长豆腐块”（叙事段长离散度仅 ${narrParaCV.toFixed(2)}），句群节拍高度机械。`,
+            instruction: '打碎“动作+观察+心理总结”三句式模板：删去末尾解释句压成 1–2 句利落短段，或顺着动作拆出独立单句反应段。',
           }
         }
       }
@@ -336,6 +404,9 @@ export function analyzeProseFingerprints(text = '') {
       oralGlueRatio: chapterLex.oralGlueRatio,
       hardVerbPer1k: chapterLex.hardVerbPer1k,
       anatomyPer1k: chapterLex.anatomyPer1k,
+      indirectSynopsisCount,
+      narrParaCV: Number(narrParaCV.toFixed(2)),
+      threeSentNarrRatio: Number(threeSentNarrRatio.toFixed(2)),
     },
     hotspots: hotspots.slice(0, 14),
     _scoredParagraphs: scoredParagraphs,
@@ -436,16 +507,24 @@ export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_T
     flushBucket()
   }
 
-  // Global structural burstiness check (detect uniform ~75-char paragraph blocks with paraCV < 0.35 and zero standalone dialogue lines)
+  // Global structural burstiness check (detect uniform ~75-char paragraph blocks OR monotonous 3-sentence narrative blocks masked by occasional quotes)
   const paraLens = paragraphs.map(p => manuscriptCharacterCount(p))
   const paraMean = paraLens.reduce((a, b) => a + b, 0) / paraLens.length
   const paraSd = Math.sqrt(paraLens.reduce((a, b) => a + (b - paraMean) ** 2, 0) / paraLens.length)
   const paraCV = paraMean > 0 ? paraSd / paraMean : 0
   const hasAnyQuotes = paragraphs.some(p => /“[^”]+”/u.test(p))
   const pureDialogueCount = paragraphs.filter(p => /^“[^”]+”$/u.test(p)).length
-  const uniformBlockPenalty = paragraphs.length >= 10
+  const narrCount = paragraphs.length - pureDialogueCount
+  const narrParaCV = typeof report.metrics?.narrParaCV === 'number' ? report.metrics.narrParaCV : paraCV
+  const threeSentNarrRatio = report.metrics?.threeSentNarrRatio || 0
+  const narrMonotonyPenalty = narrCount >= 10 && (
+    threeSentNarrRatio >= 0.60
+    || (threeSentNarrRatio >= 0.50 && narrParaCV < 0.30)
+    || (narrParaCV < 0.25 && threeSentNarrRatio >= 0.40)
+  ) ? 1.65 : 0
+  const uniformBlockPenalty = (paragraphs.length >= 10
     ? ((paraCV < 0.36 ? 1.8 : paraCV < 0.40 ? 0.9 : 0) + (hasAnyQuotes && pureDialogueCount === 0 ? 0.9 : 0))
-    : 0
+    : 0) + narrMonotonyPenalty
   if (uniformBlockPenalty > 0) {
     for (const seg of rawSegments) {
       seg.risk = Number((seg.risk + uniformBlockPenalty).toFixed(2))
