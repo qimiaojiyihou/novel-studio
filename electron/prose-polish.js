@@ -109,25 +109,25 @@ export function proseCutMessages({
   const needWholePolish = shouldUseWholeChapterPolish(authorship, report, pass, { forcePlainTextPass1 })
   const m = report?.metrics || {}
   const lexDiag = typeof m.common100Ratio === 'number'
-    ? `【底层词频与朱雀 ~450 字窗口诊断（AUC=1.000 实测绿区甜点带）】当前口语顺承词（就/才/又/还/再/先等）${m.oralFlowPer1k ?? 0}‰（真人绿区甜点带 32‰–46‰！低于 28‰ 判疑似 AI，但严禁硬塞超过 52‰）、叙事定语“的” ${m.attrDePer1k ?? 0}‰（真人绿区甜点带 15‰–25‰！高于 33‰ 呈翻译腔，但也严禁删光日常“的”跌破 12‰）、定语/顺承比 ${m.deToFlowRatio ?? 0}（目标 0.40–0.80，当前超标窗口 ${m.lowFlowWindowCount || 0} 个）、常用百字 ${(m.common100Ratio * 100).toFixed(1)}%（必须 >= 50%！）、硬动作词 ${m.hardVerbPer1k}‰（<= 8‰）、独立纯对白占比 ${Math.round((m.pureQuoteRatio || 0) * 100)}%（40%–65%，最长连续裸台词 ${m.maxPureQuoteRun || 0} 行 <= 3 行）。`
+    ? `【底层词频与朱雀 ~450 字窗口诊断（16/16 实测绿区甜点带）】当前口语顺承词（就/才/又/还/再/先等）${m.oralFlowPer1k ?? 0}‰（真人绿区 32‰–46‰）、叙事定语“的” ${m.attrDePer1k ?? 0}‰（真人绿区 15‰–25‰，严禁删光日常“的”）、定语/顺承比 ${m.deToFlowRatio ?? 0}（目标 0.40–0.80）、常用百字 ${(m.common100Ratio * 100).toFixed(1)}%（每个 450 字窗口都须 >= 49%！）、书面空间/公文词 ${m.formalWrittenPer1k ?? 0}‰（须 <= 1.5‰！）、第三人称代词“他” ${m.heShePer1k ?? 0}‰（真人绿区 12‰–22‰，独处场严禁写成无“他”说明书！）、超标窗口 ${m.lowFlowWindowCount || 0} 个、独立纯对白占比 ${Math.round((m.pureQuoteRatio || 0) * 100)}%（40%–65%，最长连续裸台词 ${m.maxPureQuoteRun || 0} 行 <= 3 行）。`
     : ''
   const exemplar = [
-    '【真人/GPT 原生顺承动作链锚点（学习其保留自然日常“的”、常用百字 >= 50%、靠动作与算账自然带出 32‰–45‰“就/才/又/还/再/先”、40%–65% 独立对白与动作冒号混排，严禁借用示范人名或物件）】',
+    '【真人/GPT 原生顺承动作链锚点（学习其自然使用“他”顺承动作、保留日常口语“的”使常用百字 >= 50%、靠动作与算账自然带出 32‰–45‰“就/才/又/还/再/先”、零书面方位词，严禁借用示范人名或物件）】',
     '许照把那两粒白砂从苗脚里捻出来，搁在板上。小豁里的水还在动，往前走了有一尺，轻轻碰了碰第二丛黄苗垂下来的叶尖。他本来已经张了嘴，那个“起”字又咽了回去。\n\n“叔，容我再看一股水。”\n\n周守田稳住杆子。许照把碍事的湿鞋往旁边挪了挪。他还有点舍不得，要是只从板沿上溅过去这么两粒，倒好办，把板侧过来挡一挡，尽够石底下痛痛快快涌一阵了。方才那一声响，听着就比这几日守过的细水有出息。',
-    '【朱雀 <0.35 绿线转换法则（只删多重书面定语与常识补白，保留日常口语“的”！）】把“`走廊的白灯把诊桌的一角照得发白。铁皮上要是有灰，胶带贴上去就吃不住钥匙的坠劲。黑块并没有像松开的胶带一样掉下来，紧贴在玻璃上的是一只惨白的大眼球，眼白上全是发紫的粗血丝。`”转为：“`诊室窗外的天早就暗了，二十块钱的复诊单还压在老主任手边。他先把门里猫眼底下的灰擦干净了，把底座贴上去，横着拉了两条胶带，又竖着补了两条，拿手往下拉了一下还挺稳当，这才把钥匙挂了上去。门板刚响了两下，外边堵着镜片的黑块自己倒动了，慢吞吞往上下分开，露出一只带着暗红血丝的白眼球，转了半圈正对着他看。`”',
+    '【现代白话去说明书腔转换示范（只删书面方位/公文词与事后解释句，恢复自然的“他”与“V+得+…”口语补语！）】把“`小陈擦净卷帘门内侧正下方的浮灰，对准位置将卡扣牢牢粘在铁皮上。先前以为是卡簧松脱的判断彻底落了空，卷帘门仍关着，插销稳稳扣在槽里。`”转为：“`小陈先拿抹布把卷帘门底下那点灰擦干净了，把卡扣贴上去按了两下，试着往下拽了拽，粘得还挺牢。门板外边那声响压根不是卡簧松了，他站在门里没动，手还搭在铁皮门板上，也没去碰底下的插销。`”',
   ].join('\n')
 
   return [
     { role: 'system', content: [
-      `你是资深的中文小说终审精修编辑。全文初稿已写出，现在在向读者给出内容前同步精修（第 ${pass} 轮），目标是让最终正文的每一个 ~450 字窗口在腾讯朱雀检测均达到 <0.45 绿色人工创作特征（全章 >= ${targetPct}% 人工特征），同时保持极度自然的真人现代白话读感，严守全部情节因果、伏笔、数字金额、人物声音及章末收尾落点。`,
+      `你是资深的中文小说终审精修编辑。全文初稿已写出，现在在向读者给出内容前同步精修（第 ${pass} 轮），目标是共同提升【小说文学质量】与【腾讯朱雀人工创作特征】（让每一个 ~450 字窗口在朱雀检测均 <0.45 绿标，全章 >= ${targetPct}% 人工特征），严守全部情节因果、伏笔包袱、数字金额、人物鲜活声音及章末收尾落点。`,
       lexDiag,
       needWholePolish
-        ? `【全章真人语感重塑模式】：${plainTextWholePolish ? '直接输出重塑后的完整小说正文纯文本（不要输出 JSON、代码围栏、标题或任何编辑说明）。' : '请在 polishedManuscript 字段直接返回整章重塑后的完整正文（此时 cuts 返回 []）。'}对未出现在下方【仍判为疑似 AI / AI 的分段】中的已达标段落优先原样保留，集中修整被标出的超标窗口与热点段，使全章每个 ~450 字窗口稳稳落在朱雀真人绿区甜点带：\n`
-          + '  1) 精确控在真人词频甜点带——保留日常单层口语“的”（常用百字 >= 50%，叙事定语“的” 15‰–25‰），精简多重书面定语，自然带出顺承词（32‰–46‰，定语/顺承比 0.40–0.80！）：**严禁删光正常口语里的“的”字**（像“桌上的挂号单、便宜的安神药、白纸上的红章、穿旧灰布褂的老头、算命卖符的、生了锈的铜扣、挺清楚的、白送你的”必须自然保留，绝不许缩成“擦净浮灰/惨白眼球/爬满紫血丝”这类生硬省字腔）；只拆改堆叠的书面形容词定语（如“走廊的白灯把诊桌的一角照得发白/两层发暗的厚皮/惨白的大眼球/发紫的粗血丝/冰凉的铁皮/镜片这边的林昼”），改用先后动作与算账自然带出“先、又、才、就、还、再、倒、顺手、好歹、八成”（**严禁为了凑副词在原本通顺的句子里硬塞“从来还不为/既不算命还不卖药”等别扭词**，全章“把…给…” <= 3 处）；\n'
-          + '  2) 100% 保住现场直接对白内容，按 GPT 黄金比例混排（独立纯对白占对白段 **40%–65%**，**连续无归属裸引号 <= 3 行**，其余 **35%–55%** 用顺手小动作+冒号引出或句尾接`“……”林昼说。`，夹心句全章 <= 2 处，单条独立对白 <= 42 字）：原稿所有现场直接对白绝不准压成间接引语（若初稿有“解释说自己…/摇头说…/只说不用”等间接转述，必须全部拆回带引号的现场直接对白）；保持台词鲜活口语原味，穿插 4–10 字短促追问拉开长短差；\n'
-          + '  3) 拉开句长与段长起伏，彻底删掉文艺环境套写与常识补白句：穿插 8–15 字干脆短句与 38–65 字连算带干的 3–5 逗顺承长句（避免句句都是二十来字两三逗的工整排比）；一二十字短段只留给独立纯对白，在 35–50 字动作引语段与 85–130 字观察算账大段间错落排布；彻底删掉“白灯照得发白/晚风吹过来带着潮气/混进人流不见了/嘴里留着药苦味/墙皮返潮起泡/又哑又低的笑声贴着门缝钻进来”等环境渲染套话，以及“要是有灰胶带就吃不住劲过两天就得翘/老头说过别开门他肯定不会这时候开锁/并没有像…一样反倒像是…/根本看不到…紧贴在…的是…”等解释常识与对比句壳；\n'
-          + '  4) 清零残余套话、顺手修净跨场时间小穿帮 & 100% 事实守恒：严守原稿限知视角与前后场时间一致（如前场为“傍晚”，后场不写“白天”）；清零拟声词（删“啪嗒/咔哒”）及“下一秒/紧接着/就在这时/推了推老花镜/一下子就停了/敲门声才刚落/指节仍停在半空/爬满血丝/一眨不眨…死死对望/那不是胶带…那是一只…/沉甸甸的/一寸半寸”；严禁单段连用两处以上“前头/外头/里头”或“那只/那块”；100% 保留初稿全部情节事件、场次顺序、人物关系、具体金额/数字、专有道具名（《…》/【…】）、受保护原句与章末最后一段的结局事实，总字数保持在目标范围内。'
-        : '【局部精准精修模式】：仅使用 deaiRewrites 逐段定点修整下方标出的热点段（若热点原段包含双换行 \\n\\n 的相邻段，在 original 中原样带 \\n\\n 一并复制）：① 若热点为 `window-attributive-de-imbalance`、`attributive-de-heavy-low-flow` 或 `compressed-written-narration`，保留自然的日常口语单层“的”（使常用百字 >= 50%），拆掉多重书面形容词定语，顺着动作先后与算账自然带出“先、又、才、就、还、再、倒、顺手”（使该窗口定语“的”落在 15‰–25‰、顺承词落在 33‰–46‰，禁硬塞别扭副词，全章“把…给…” <= 3 处）；② 若热点为 `atmospheric-or-pedantic-padding`、`deictic-locative-stuffing` 或套话类，删掉光影/晚风潮气/药苦味套话、“并没有像…反倒像…”句壳、常识补白句、“爬满血丝”及多余的“-头/那+量词”；③ 若热点为 `bare-script-dialogue-monotony`，给其中一句补上顺手小动作+冒号引出；④ 若热点为 `split-quote-sandwich-monotony` 或 `indirect-speech-synopsis`，拆回干净直接引号对白（每条 <= 42 字）。',
+        ? `【全章真人语感重塑模式（文学质量与朱雀绿标协同提升）】：${plainTextWholePolish ? '直接输出重塑后的完整小说正文纯文本（不要输出 JSON、代码围栏、章节标题或任何编辑说明）。' : '请在 polishedManuscript 字段直接返回整章重塑后的完整正文（此时 cuts 返回 []）。'}优先保留已达标段落的鲜活对白与好细节，重点修整被标出的超标窗口、热点段及跨场衔接瑕疵，使全章文学质感与朱雀绿标同步达标：\n`
+          + '  1) 彻底清除书面空间/公文词，恢复自然的“他”字代词顺承与日常口语“的/得”（每个 450 字窗口常用百字 >= 49%、叙事定语“的” 15‰–25‰、顺承词 32‰–46‰）：① **全面替换书面方位与说明书词汇**：把“外侧/内侧/正下方/右下角/对准位置/轮廓/对视着/临近高考/常规检查/提起了防备/表面早/紧跟着/仍牢牢/稳稳扣在”换成平实白话（“门外/门里/猫眼底下/纸角上/贴上去/粘得挺牢/盯着看/快高考了/普通检查/留了个心眼”），多用动词后“V+得+…”口语补语（印得挺清楚/接得挺实/粘得挺牢/挡得严严实实）；② **独处场恢复自然的“他”字衔接（12‰–22‰）**：主角出场后连续动作正常用“他”顺承，严禁段段直呼全名或写成“钥匙顺手挂上铜环”这类死物自发动作；③ **严禁删光日常口语里的“的”字**（保留“便宜的安神药/白纸上的红章/穿旧灰布褂的老头/白送你的”），只拆多重书面长定语，不硬塞别扭副词（全章“把…给…” <= 3 处）；\n'
+          + '  2) 保住鲜活对手戏，拆短演讲式长台词，按 GPT 黄金比例混排（独立纯对白占 **40%–65%**，**连续裸引号 <= 3 行**，其余 **35%–55%** 用顺手小动作+冒号引出或句尾接`“……”X说。`）：原稿现场直接对白绝不准压成间接转述（若初稿有“解释说自己…/摇头说…/只说不用”等间接转述，必须全部拆回带引号的现场直接对白）；若单段引号台词超过 45 字像背技术说明书，顺着语气拆成两轮一来一回的问答（每轮 6–36 字，让对手插一句短问或反应），保持人物冷幽默与算盘反差；\n'
+          + '  3) 共同提升文学质量——去跨场口头禅复读、修时间错位、护包袱反差、砍章末解释与道具盘点：① **去口头禅克隆**：“怎么算都…”“不划算/划不来”全章最多留 1 处，其余场次换具体的工时或废品折价说法；② **统一时间锚点**：修正相邻问答或跨场的“昨儿夜里/前夜”“白天/傍晚”错位；③ **护住伏笔与反差**：若后场主角临时起意拿某道具当生活用品（如拿铜扣当钥匙钩），前场送道具的人只交待物件与禁忌，删掉前场配角提前点破“拿去贴大门里”的剧透半句及后场“老头也说过让贴门里”的找补句；④ **章末利落收束（E03/E04）**：删掉包袱翻出后的“先前以为是X的判断彻底落了空”式解释句，删掉章末“防盗门仍关着、门栓稳稳扣在槽里、某物仍牢牢粘在铁皮上”静态道具盘点句，只留当下最干净的对峙动作与核心结局事实；\n'
+          + '  4) 清零残余套话 & 100% 事实守恒：清零拟声词（删“啪嗒/咔哒”）及“下一秒/紧接着/推了推老花镜/一下子就停了/敲门声才刚落/指节仍停在半空/爬满血丝/一眨不眨…死死对望/静静地盯着/他在心里想/贴着门缝往屋里钻/那不是胶带…那是一只…/沉甸甸的”；严禁私自给普通物件加【…】括号；100% 保留初稿全部情节事件、场次顺序、人物关系、具体金额/数字、原有《…》专名、受保护原句与章末结局，总字数稳在目标区间。'
+        : '【局部精准精修模式】：仅使用 deaiRewrites 逐段定点修整下方标出的热点段（若热点原段包含双换行 \\n\\n 的相邻段，在 original 中原样带 \\n\\n 一并复制）：① 若热点为 `window-formal-register-or-low-vernacular`、`window-pronoun-dropout-stage-manual`、`window-attributive-de-imbalance` 或 `compressed-written-narration`，把“外侧/内侧/正下方/右下角/对准位置/轮廓/对视着/临近/常规检查/提起了防备/紧跟着/仍牢牢/稳稳扣在”换成平实白话与“V+得+…”补语，恢复自然的“他”字顺承与日常单层“的”（使常用百字 >= 50%、顺承词 33‰–46‰）；② 若热点为 `long-monologue-dialogue`，把 >48 字演讲长台词拆成有来有回的两轮短促问答（可用 \\n\\n 分段，保留全部事实数字）；③ 若热点为 `post-climax-explanation-or-inventory`、`temporal-deixis-mismatch` 或 `repeated-discourse-template`，分别删掉事后解释/静态道具清单句、统一前后时间词、换掉重复的“怎么算都…”口头禅；④ 若热点为套话或对白排版类，按提示精准去套话或补顺手小动作引语。',
       exemplar,
       !plainTextWholePolish && 'deaiRewrites 规范：original 必须从正文中逐字原样复制；replacement 给出自然顺气后的段落；严禁改动情节事实、数字金额、否定立场、专有道具名（《…》/【…】）或物品性质；若改写章末最后一段，必须完整保留收尾落点动作与结局事实；keep 列出 1–2 个逐字保留的不可变实体名、普通物件或数字（绝对禁止把待清理的网文熟语如“黑流/最后一丝黑流/黑漆漆”填进 keep！）。',
       !plainTextWholePolish && 'narrationEdits / dialogueEdits / cuts：分别用于纯删虚饰词、整句删减冗长引号对白、以及有上下文原文依据的重复状态删句。只返回 JSON，不调用工具。',
@@ -215,7 +215,7 @@ function normalizeQuantityToken(token = '') {
   return unitStripped || clean
 }
 
-const EPHEMERAL_DURATION_QTY_RE = /^(?:[一二三两半几\d]+(?:秒|毫秒|秒钟|瞬间|刹那|会儿)|(?:半|一)(?:寸|毫|拍|缕|截|点|丝|抹|阵|股|层|下|句|个|天|遍|番|回|条|道|只|颗|块|片|台)|几[\u4e00-\u9fff]{1,2}|分毫)$/u
+const EPHEMERAL_DURATION_QTY_RE = /^(?:[一二三两半几\d]+(?:秒|毫秒|秒钟|瞬间|刹那|会儿)|[一二两半](?:眼|声|下|步|寸|毫|拍|口|番|回|阵|丝|抹|股|点|截|缕|遍)|(?:半|一)(?:层|句|个|天|条|道|只|颗|块|片|台|张)|几[\u4e00-\u9fff]{1,2}|分毫)$/u
 const COLLOQUIAL_MICRO_ACTION_QTY_RE = /^(?:[一二两半](?:眼|声|下|步|寸|口|番|回|阵|丝|抹|股|点|截|缕|会儿|遍)|(?:半|一)(?:天|句|层|个)|一(?:颗|只|根|把|张|件|条|道|块|片|份|盒|瓶|台)|几[\u4e00-\u9fff]{1,2}|1(?:眼|声|下|步|口))$/u
 const STRICT_ROLE_ENTITY_RE = /(?:[\u4e00-\u9fff](?:叔|婶|哥|姐|爷|奶|爸|妈|爹|娘|师父|师傅|医生|主任|队长|老板|先生|女士|老师|教授|经理)|丈夫|妻子|老婆|老公|儿子|女儿|父亲|母亲|师兄|师姐|师弟|师妹)/gu
 
@@ -481,8 +481,21 @@ function isProvablySafeAutoCut(remove, evidence, { adjacentClause }) {
 
 function verifyFullManuscriptPolish(original, candidateRaw, { minimum = 0, maximum = 0, protectedText = [] } = {}) {
   if (typeof candidateRaw !== 'string' || !candidateRaw.trim()) return null
-  const clean = candidateRaw.trim().replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n')
-  if (clean === original.trim()) return null
+  let clean = candidateRaw.trim().replace(/^```(?:json|text|markdown)?\s*|\s*```$/giu, '').trim()
+  clean = clean.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n')
+  const origTrimmed = original.trim()
+  if (!/^(?:#+\s*|\*{1,2})?第\s*[零〇一二三四五六七八九十百千\d]+\s*章/u.test(origTrimmed)) {
+    clean = clean.replace(/^(?:#+\s*|\*{1,2})?第\s*[零〇一二三四五六七八九十百千\d]+\s*章[^\n]*\n+/u, '').trim()
+  }
+  if (!origTrimmed.includes('"') && clean.includes('"')) {
+    clean = clean.replace(/"([^"\n]+)"/gu, '“$1”')
+  }
+  const origArtifacts = extractNamedArtifacts(original)
+  // Unwrap newly added 【...】 brackets around terms that already existed bare in original
+  clean = clean.replace(/【([^】]{1,24})】/gu, (full, inner) =>
+    origArtifacts.includes(full) || !original.includes(inner) ? full : inner,
+  )
+  if (clean === origTrimmed) return null
   if (/```|\{\s*"manuscript"\s*:|“\s*”|「\s*」|『\s*』/u.test(clean)) return null
   if (quoteBalance(clean) !== 0) return null
 
@@ -498,7 +511,6 @@ function verifyFullManuscriptPolish(original, candidateRaw, { minimum = 0, maxim
   }
 
   // 3. Preserve named artifacts/documents (《...》 / 【...】) and block hallucinated ones
-  const origArtifacts = extractNamedArtifacts(original)
   const nextArtifacts = extractNamedArtifacts(clean)
   if (origArtifacts.some(a => !clean.includes(a))) return null
   if (nextArtifacts.some(a => !origArtifacts.includes(a))) return null
@@ -742,8 +754,21 @@ function addUsage(total, delta) {
   return out
 }
 
+const EDITORIAL_MUST_FIX_HOTSPOTS = new Set([
+  'cliche-body-emotion',
+  'cue-transition-cliche',
+  'temporal-deixis-mismatch',
+  'post-climax-explanation-or-inventory',
+  'repeated-discourse-template',
+  'indirect-speech-synopsis',
+  'bystander-shock-recap',
+  'window-attributive-de-imbalance',
+  'window-formal-register-or-low-vernacular',
+  'window-pronoun-dropout-stage-manual',
+])
+
 // Run up to 2 synchronous in-generation polish passes until the output manuscript
-// reaches >= targetHumanRatio (default 80%) or no actionable hotspots remain.
+// reaches >= targetHumanRatio (default 80%) and clears must-fix editorial defects.
 export async function polishManuscriptToHumanTarget({
   manuscript,
   polishConfig = {},
@@ -844,9 +869,17 @@ export async function polishManuscriptToHumanTarget({
       curFp = analyzeProseFingerprints(current)
       curAuth = estimateHumanAuthorship(current, { target: targetHumanRatio, fingerprintReport: curFp })
     }
-    // Stop once >= 80% human authorship is achieved (and not severely over budget), or if this pass made no changes
     const stillOver = maximum > 0 && manuscriptCharacterCount(current) > maximum
-    if ((curAuth.passed && !stillOver) || !changed || (!curFp.hotspots.length && curAuth.passed)) {
+    const hasMustFixHotspot = curFp.hotspots.some(h => EDITORIAL_MUST_FIX_HOTSPOTS.has(h.kind))
+    // If Pass 1 attempted plain-text whole-chapter polish and verifyFullManuscriptPolish rejected it (!changed),
+    // never abort early — fall through to Pass 2 surgical PROSE_CUT_SCHEMA deaiRewrites so hotspots/windows still get repaired!
+    if (!changed) {
+      if (usePlainWhole && pass < maxPasses && (!curAuth.passed || curFp.hotspots.length > 0 || stillOver)) {
+        continue
+      }
+      break
+    }
+    if (curAuth.passed && !stillOver && !hasMustFixHotspot) {
       break
     }
   }
