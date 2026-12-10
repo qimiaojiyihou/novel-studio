@@ -642,9 +642,9 @@ test('拦截把对手戏压成间接引语转述梗概与三句式豆腐块的�
     '“大爷，这铜扣你打算卖多少钱啊？”',
     compressedPara,
     clichePara,
-    '墙上的挂钟快走到十一点半了，林昼喝完口服液拿着家门钥匙走到玄关。门边一直缺个挂钥匙的地方，平时随手搁在鞋柜上，早上出门老要翻半天。他摸出外兜里的生锈铜扣比了比，底座挺平，便剪了两截透明胶带贴在防盗门内侧猫眼正下方，把家门钥匙挂了上去。',
+    '墙上的挂钟都已经快走到十一点半了，林昼把口服液喝完，拿着家门钥匙就往玄关走去。门边上一直缺个挂钥匙的地方，平时随手搁在鞋柜上，早上出门老要翻上半天。他把兜里的铜扣拿出来比了比，底座倒还挺平的，就剪了两截胶带把它贴在门里，又把钥匙给挂了上去。',
     '“挂一串钥匙倒还挺稳当的。”',
-    '客厅的顶灯一关，屋里就暗了下来，林昼顺手凑近猫眼往外看了一眼。旧楼道里的声控灯早坏了，往常借着楼梯窗户透进来的路灯光，好歹能看出对面防盗门和水泥扶手的轮廓，可今晚圆镜片直接让外边一团黑给堵死了。',
+    '客厅的顶灯一关，屋里也就跟着暗了下来，他便顺手凑到猫眼跟前看了一眼。楼道里的灯早坏了，平时借着窗户漏进来的一点光，好歹也能看清对门是啥样，可他这会儿往外看去，镜片却让人在门外拿一团黑东西给堵严实了。',
   ].join('\n\n')
 
   const livelyFp = analyzeProseFingerprints(livelyGoodDraft)
@@ -734,4 +734,32 @@ test('拦截夹心动作台词刷屏、单句悬念水段与“-头/那+量词�
   const applied = applyProseCuts(splitAndWaterDraft, { cuts: [], polishedManuscript: cleanStandalonePolish })
   assert.equal(applied.fullPolishApplied, true)
   assert.equal(estimateHumanAuthorship(applied.manuscript).passed, true)
+})
+
+test('拦截低虚词书面双字合成词压缩叙事段（compressed-written-narration）与临界残余套话变体', () => {
+  const pOpen = '诊室里的日光灯照在二十块钱的复诊挂号单上，白得有点晃眼。老主任把单子压在病历本底下，扫了一眼林昼洗得发白的临江三中校服，顺手推了推老花镜。'
+  const pTape = '他去抽屉里翻出一卷捆废电线的宽透明胶，擦净防盗门内侧猫眼正下方的灰，把底座贴实，横竖拉了四道胶带压紧边沿。家门钥匙挂进铜环里晃了两下，碰出一声轻响，底座一点也没翘边，完全吃得住劲。'
+  const pEnd = '敲门声才刚落，镜片外面的黑块往上下分开了。林昼站在门里没动，轻敲门板的指节仍停在半空没有收回，隔着冰凉镜片，和那只一眨不眨的惨白眼球死死对望着。'
+  const borderlineDraft = [pOpen, pTape, pEnd].join('\n\n')
+
+  const fp = analyzeProseFingerprints(borderlineDraft)
+  const ev = estimateHumanAuthorship(borderlineDraft, { fingerprintReport: fp })
+  assert.equal(ev.passed, false)
+  const kinds = fp.hotspots.map(h => h.kind)
+  assert.ok(kinds.includes('compressed-written-narration'))
+  assert.ok(kinds.includes('cliche-body-emotion'))
+
+  const unpackedOpen = '诊室里的灯照在二十块钱的复诊挂号单上，白得还有点晃眼。老主任把单子往病历本底下一压，抬头看了看林昼身上那件洗得发白的临江三中校服，这才把笔帽扣上了。'
+  const unpackedTape = '他去抽屉里把平时捆废电线用的那卷宽透明胶翻了出来，先把防盗门里猫眼底下那点灰给擦干净了，把底座贴上去，又横着竖着拉了四道胶带，还伸手把胶带边给按实了。等他把家门钥匙挂进铜环里晃了两下，底座一点也没翘起来，看着倒还挺吃得住劲的。'
+  const unpackedEnd = '他敲门的手都还没来得及收回来，镜片外边的黑块自己倒先往上下分开了。林昼站在门里没有动，手指还停在门板跟前没往回缩，就这么隔着发凉的镜片，跟门外那只布满血丝的惨白眼球正对上了。'
+  const res = applyProseCuts(borderlineDraft, {
+    cuts: [],
+    deaiRewrites: [
+      { original: pOpen, replacement: unpackedOpen, keep: ['二十块钱', '临江三中'] },
+      { original: pTape, replacement: unpackedTape, keep: ['宽透明胶', '四道胶带'] },
+      { original: pEnd, replacement: unpackedEnd, keep: ['林昼', '惨白眼球'] },
+    ],
+  })
+  assert.equal(res.deaiRewrites?.length, 3)
+  assert.equal(estimateHumanAuthorship(res.manuscript).passed, true)
 })

@@ -6,11 +6,11 @@ export function manuscriptCharacterCount(value = '') {
 
 const AI_MODIFIER_RE = /仿佛|像是|宛如|犹如|好似|一丝|一抹|微微|缓缓|悄然|骤然|猛然|下意识|不由得|不由自主|莫名|微妙|这说明|这意味着|换句话说|说到底|归根结底|顿时|刹那|极为|格外|极其|十分|无比/gu
 const BODY_TIC_RE = /瞳孔|嘴角|眉头|喉结|指节|眼神|目光|脸色|神情|神色|嘴唇|呼吸|眼底|眼眸|太阳穴|额角|青筋/gu
-const FILLER_BEAT_RE = /(?:手|笔|筷子|杯子|动作)?停在半空|(?:屋里|诊室|房间|空气|四周|走廊)?(?:瞬间)?静(?:了)?下来|只有[^。！？]{2,18}(?:嗡嗡|沙沙|嘀嗒|轻响|回荡)|陷入(?:了)?(?:死一般的)?沉默|陷入(?:了)?死一般的寂静|静得落针可闻|空气(?:仿佛|好像)?凝固|微微一怔|嘴角(?:微|一)抽|瞳孔(?:微|骤)缩|指节发白|喉结(?:微微)?滚动/u
-const CUE_TRANSITION_RE = /(?:^|[\n。！？…])\s*(?:下一秒[，,。]?|紧接着[，,]?|就在这时[，,]?|与此同时[，,]?|话音(?:未|没|刚)落[，,]?|半晌[，,]?|几乎没有[^\n，。]{1,10}犹豫)/gu
-const CUE_TRANSITION_TEST_RE = /(?:^|[\n。！？…])\s*(?:下一秒[，,。]?|紧接着[，,]?|就在这时[，,]?|与此同时[，,]?|话音(?:未|没|刚)落[，,]?|半晌[，,]?|几乎没有[^\n，。]{1,10}犹豫)/u
+const FILLER_BEAT_RE = /(?:手|笔|筷子|杯子|动作|指节|手指)?(?:仍|还)?停在半空|(?:敲键盘的)?声音一下子(?:就)?停了|(?:屋里|诊室|房间|空气|四周|走廊)?(?:瞬间|一下子)?(?:就)?静(?:了)?下来|只有[^。！？]{2,18}(?:嗡嗡|沙沙|嘀嗒|轻响|回荡)|陷入(?:了)?(?:死一般的)?沉默|陷入(?:了)?死一般的寂静|静得落针可闻|空气(?:仿佛|好像)?凝固|微微一怔|嘴角(?:微|一)抽|瞳孔(?:微|骤)缩|指节发白|喉结(?:微微)?滚动/u
+const CUE_TRANSITION_RE = /(?:^|[\n。！？…])\s*(?:下一秒[，,。]?|紧接着[，,]?|就在这时[，,]?|与此同时[，,]?|(?:话音|敲门声|声音|笑声)(?:才)?(?:未|没|刚)落[，,]?|半晌[，,]?|几乎没有[^\n，。]{1,10}犹豫)/gu
+const CUE_TRANSITION_TEST_RE = /(?:^|[\n。！？…])\s*(?:下一秒[，,。]?|紧接着[，,]?|就在这时[，,]?|与此同时[，,]?|(?:话音|敲门声|声音|笑声)(?:才)?(?:未|没|刚)落[，,]?|半晌[，,]?|几乎没有[^\n，。]{1,10}犹豫)/u
 const ADVERB_SPEECH_TAG_RE = /(?:[\u4e00-\u9fff]{2,7}地(?:说道|道|问道|解释道|嘀咕道|追问道|开口道|叹道|笑道|冷笑道|喝道|答道|应道)|似笑非笑地道|面无表情地道|头也不抬地道|维持着[^\n，。]{1,8}道|压低(?:了)?声音[^\n：:]{0,10}[：:]|语气里透着[^\n：:]{1,12}[：:])/gu
-const CLICHE_REACTION_RE = /死一般的寂静|落针可闻|大脑[^\n，。]{0,8}宕机|瞬间凝固|神情[^\n，。]{0,5}凝固|手里的[^\n，。]{1,5}一僵|身体瞬间僵住|手一抖|嘴角(?:微|一)抽|额角青筋|眼底闪过(?:一丝|一抹)|心头微(?:微)?一动|莫名生出一股|毫无征兆地|死死(?:盯着|贴在)|如沐春风|令人发指|手脚麻利得像闪电/gu
+const CLICHE_REACTION_RE = /死一般的寂静|落针可闻|大脑[^\n，。]{0,8}宕机|瞬间凝固|神情[^\n，。]{0,5}凝固|手里的[^\n，。]{1,5}一僵|身体瞬间僵住|手一抖|推了推(?:眼镜|老花镜|镜框)|(?:指节|手|手指|动作)(?:仍|还)停在半空|嘴角(?:微|一)抽|额角青筋|眼底闪过(?:一丝|一抹)|心头微(?:微)?一动|莫名生出一股|毫无征兆地|死死(?:盯着|贴在|对望|看着|攥着)|一眨不眨的[^\n，。]{1,6}眼球|如沐春风|令人发指|手脚麻利得像闪电/gu
 const TELEGRAPHIC_ACTION_RE = /顿止|急撤|暴起|骤灭|直奔|通体|半毫|当即|硬挣|暗拧|重撞|狠拍|狠刮|直透|直灌|直钻|直往|定定|寸寸|森白|腐腥|反箍|箍死|咬死|骤亮|骤暗|暴涨|冷瞳|分毫|纹丝不动/gu
 const WEBNOVEL_COLLOCATION_RE = /虎口发麻|双膝发软|滚出[^\n，。]{0,6}低吼|骨缝里渗|晃成(?:了)?重影|顺着[^\n，。]{1,8}往下滑|歪头栽倒|没了知觉|青黑手指|扁平指骨|惨白齿尖|金属利齿|黑亮金属丝|腥凉黑气|颈侧血管|化(?:成|作)一股[^\n，。]{0,6}黑流|最后一丝黑流|涌出的热血|暗绿锈屑|黄铜残渣|一口气顶在嗓子眼|刺鼻白气|抽搐的右腕|冰凉的金属齿|散了架|黑了干净/gu
 const BYSTANDER_RECAP_RE = /(?:往常|按说|平时)[^。！？]{1,28}(?:活人|常人|屋里的人)[^。！？]{1,36}(?:还真没(?:见过|碰见过)|哪见过|头一回|早该吓得)|平时见得(?:多|不少)[^。！？]{1,32}还真没(?:怎么)?见过|吓唬过不少活人[^。！？]{1,36}还真没(?:见过|碰见过)|这么一个[^，。！？]{2,14}又[^，。！？]{2,14}的(?:人|小子|苗子)|都到了这个份上[^。！？]{1,24}没一点害怕/gu
@@ -24,7 +24,7 @@ const DEICTIC_NA_CLF_RE = /那[块张片只盏串粒本根辆股枚盒段条扇�
 const FORMAL_PSEUDO_VERNACULAR_RE = /随之|终究|整具|全教|蹿出来|迎面照着/gu
 const PRE_COLON_META_TAG_RE = /(?:端着[^\n，。：:]{1,10}|嘴上还在[^\n，。：:]{1,8}|还在替[^\n，。：:]{1,10}|盘算着[^\n，。：:]{1,10}|满口嫌弃|还嫌弃了一句|口气跟[^\n，。：:]{2,12}没两样|比[^\n，。：:]{1,8}还急)[：:]\s*“/gu
 const MICRO_MEASURE_RE = /半寸|半毫|半拍|分毫|两寸|一寸|半分|半尺|九十度|五厘米|两毫米|四毫米/gu
-const ONOMATOPOEIA_RE = /咔哒|咔嚓|哐地|啪地|滋滋|哗啦|叮当|啪叽|刺啦/gu
+const ONOMATOPOEIA_RE = /咔哒|啪嗒|咔嚓|哐地|啪地|滋滋|哗啦|叮当|啪叽|刺啦/gu
 const SIMILE_TEMPLATE_RE = /像[^，。！？\n]{1,14}(?:一样|一般|似的|般)/gu
 const HUMAN_DISCOURSE_RE = /倒好|倒是|偏偏|索性|好容易|起先|方才|原来|好歹|大概|兴许|怕是|到底|省得|免得|好在|干脆|居然|竟然|明明|反倒|还得|总算|顺手|随手|险些|果真|哪知道|哪成想|不成|罢了|非[^，。！？]{1,8}不可/gu
 const STACKED_ATTR_RE = /[\u4e00-\u9fff\d]{4,18}、[\u4e00-\u9fff\d“”‘’]{4,24}的[\u4e00-\u9fff]{1,8}/gu
@@ -108,15 +108,20 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
     && (lex.hardVerbPer1k >= 16 || lex.anatomyPer1k >= 42 || lex.bareClfHits >= 2)
     && (lex.common100Ratio < 0.42 || lex.oralGlueRatio < 0.21),
   )
-
+  const paraSents = para.split(/[。！？…]+/u).map(s => s.trim()).filter(s => manuscriptCharacterCount(s) >= 2)
+  const paraCommasPerSent = paraSents.length ? (para.match(/，/gu)?.length || 0) / paraSents.length : 0
+  const paraAvgSent = paraSents.length ? paraSents.reduce((a, s) => a + manuscriptCharacterCount(s), 0) / paraSents.length : 0
+  // Multi-clause synthetic-compound written narration (paraAvgSent >= 27.5, oralGlue < 0.205) pushes Zhuque AIGC to ~0.55-0.58.
+  const lowOralGlueNarration = Boolean(
+    !paraQuotes.length && lex && paraChars >= 54 && paraAvgSent >= 27.5 && !denseActionCamera
+    && lex.oralGlueRatio < 0.205
+    && lex.common100Ratio < 0.445,
+  )
   const prevHasQuote = index > 0 && /“[^”]+”/u.test(paragraphs[index - 1] || '')
   const nextHasQuote = index + 1 < paragraphs.length && /“[^”]+”/u.test(paragraphs[index + 1] || '')
   const fillerBeat = (prevHasQuote && nextHasQuote && !paraQuotes.length && paraChars <= 34 && FILLER_BEAT_RE.test(para))
     || (!paraQuotes.length && paraChars <= 42 && FILLER_BEAT_RE.test(para) && clicheHits > 0)
 
-  const paraSents = para.split(/[。！？…]+/u).map(s => s.trim()).filter(s => manuscriptCharacterCount(s) >= 2)
-  const paraCommasPerSent = paraSents.length ? (para.match(/，/gu)?.length || 0) / paraSents.length : 0
-  const paraAvgSent = paraSents.length ? paraSents.reduce((a, s) => a + manuscriptCharacterCount(s), 0) / paraSents.length : 0
   const commaHeavy = paraSents.length >= 2 && paraCommasPerSent >= 3.3 && paraAvgSent >= 48 && discourseHits === 0 && !paraQuotes.length
   // Choppy telegraphic period bursts: 3+ short declarative periods without quotes or discourse flow
   const staccatoChoppy = !paraQuotes.length && paraSents.length >= 3 && paraAvgSent <= 14.5 && paraCommasPerSent <= 0.8 && discourseHits === 0 && (telegraphicHits > 0 || (para.match(/了/gu) || []).length <= 1)
@@ -151,7 +156,8 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
   else if (modHits === 1 && ticHits === 1) risk += 0.9
   if (commaHeavy) risk += 1.4
   if (memePunct) risk += 1.4
-  // Natural colloquial discourse markers soften borderline mechanical feel (except when synopsis/motive/stuffing flags hit)
+  if (lowOralGlueNarration) risk += 1.75
+  // Natural colloquial discourse markers soften borderline mechanical feel (except when synopsis/motive/stuffing/low-glue flags hit)
   if (
     discourseHits > 0
     && clicheHits === 0
@@ -161,6 +167,7 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
     && motiveTailHits === 0
     && horrorRevealHits === 0
     && !hasDeicticStuffing
+    && !lowOralGlueNarration
   ) {
     risk = Math.max(0, risk - discourseHits * 0.6)
   }
@@ -294,6 +301,15 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
       reason: `段落呈大模型“身体局部特写+硬动作堆砌”低虚词密度腔（常用百字占比 ${(lex.common100Ratio * 100).toFixed(0)}%，口语虚词占比 ${(lex.oralGlueRatio * 100).toFixed(0)}%，硬动作/解剖词偏密），在朱雀中极易整段判为疑似 AI。`,
       instruction: '改从“他/林昼”等人物主语起句，概述肢体接触，删掉指腹/指甲/小臂/掌心等解剖特写及“拧/摁/抠/撬/撕/绷”硬动作链，补足完整口语虚词（的/了/就/才/又/还/把/一）与人物“起先以为…后来发觉…”的日常盘算。',
     }
+  } else if (lowOralGlueNarration) {
+    hotspot = {
+      kind: 'compressed-written-narration',
+      severity: 2,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: `纯叙事段口语虚词粘合度过低（口语虚词仅 ${(lex.oralGlueRatio * 100).toFixed(0)}%，常用百字 ${(lex.common100Ratio * 100).toFixed(0)}%，朱雀绿线须 >= 27% / >= 49%），堆叠了“擦净/贴实/压紧边沿/折成方块/内侧正下方”类省虚词书面合成词，易将朱雀 AIGC 推过 0.50 临界线。`,
+      instruction: '把省虚词的书面双字合成词拆开为日常口语分析句（如把“擦净防盗门内侧猫眼正下方的灰，把底座贴实，压紧边沿”拆成“先把门里猫眼底下那点灰擦干净了，把底座贴上去，又伸手把胶带边给按实了”），自然补足“的、了、着、就、才、又、还、也、都、把、给”与人物顺手算账的念头，使该段口语虚词升至 28% 以上。',
+    }
   } else if (memePunct) {
     const mergedPara = index + 1 < paragraphs.length
       ? `${para}\n\n${paragraphs[index + 1]}`
@@ -358,6 +374,8 @@ export function analyzeProseFingerprints(text = '') {
   const stackedAttrCount = (source.match(STACKED_ATTR_RE) || []).length + (source.match(LONG_ATTR_RE) || []).length
   const per1k = n => Number((n * 1000 / Math.max(1, chars)).toFixed(2))
   const chapterLex = computeLexicalNaturalness(source)
+  const pureNarrSource = paragraphs.filter(p => !/“[^”]+”/u.test(p)).join('\n')
+  const narrLex = pureNarrSource ? computeLexicalNaturalness(pureNarrSource) : chapterLex
 
   const scoredParagraphs = paragraphs.map((para, i) => scoreParagraphAiSignals(para, i, paragraphs))
 
@@ -536,6 +554,8 @@ export function analyzeProseFingerprints(text = '') {
       clichePer1k: per1k(clicheCount + cueCount + adverbDaoCount + stackedAttrCount),
       common100Ratio: chapterLex.common100Ratio,
       oralGlueRatio: chapterLex.oralGlueRatio,
+      narrCommon100Ratio: narrLex.common100Ratio,
+      narrOralGlueRatio: narrLex.oralGlueRatio,
       hardVerbPer1k: chapterLex.hardVerbPer1k,
       anatomyPer1k: chapterLex.anatomyPer1k,
       indirectSynopsisCount,
