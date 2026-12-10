@@ -13,10 +13,14 @@ const ADVERB_SPEECH_TAG_RE = /(?:[\u4e00-\u9fff]{2,7}地(?:说道|道|问道|解
 const CLICHE_REACTION_RE = /死一般的寂静|落针可闻|大脑[^\n，。]{0,8}宕机|瞬间凝固|神情[^\n，。]{0,5}凝固|手里的[^\n，。]{1,5}一僵|身体瞬间僵住|手一抖|嘴角(?:微|一)抽|额角青筋|眼底闪过(?:一丝|一抹)|心头微(?:微)?一动|莫名生出一股|毫无征兆地|死死(?:盯着|贴在)|如沐春风|令人发指|手脚麻利得像闪电/gu
 const TELEGRAPHIC_ACTION_RE = /顿止|急撤|暴起|骤灭|直奔|通体|半毫|当即|硬挣|暗拧|重撞|狠拍|狠刮|直透|直灌|直钻|直往|定定|寸寸|森白|腐腥|反箍|箍死|咬死|骤亮|骤暗|暴涨|冷瞳|分毫|纹丝不动/gu
 const WEBNOVEL_COLLOCATION_RE = /虎口发麻|双膝发软|滚出[^\n，。]{0,6}低吼|骨缝里渗|晃成(?:了)?重影|顺着[^\n，。]{1,8}往下滑|歪头栽倒|没了知觉|青黑手指|扁平指骨|惨白齿尖|金属利齿|黑亮金属丝|腥凉黑气|颈侧血管|化(?:成|作)一股[^\n，。]{0,6}黑流|最后一丝黑流|涌出的热血|暗绿锈屑|黄铜残渣|一口气顶在嗓子眼|刺鼻白气|抽搐的右腕|冰凉的金属齿|散了架|黑了干净/gu
-const BYSTANDER_RECAP_RE = /(?:往常|按说|平时)[^。！？]{1,28}(?:活人|常人|屋里的人)[^。！？]{1,36}(?:还真没(?:见过|碰见过)|哪见过|头一回|早该吓得)|吓唬过不少活人[^。！？]{1,36}还真没(?:见过|碰见过)|这么一个[^，。！？]{2,14}又[^，。！？]{2,14}的(?:人|小子|苗子)|都到了这个份上[^。！？]{1,24}没一点害怕/gu
+const BYSTANDER_RECAP_RE = /(?:往常|按说|平时)[^。！？]{1,28}(?:活人|常人|屋里的人)[^。！？]{1,36}(?:还真没(?:见过|碰见过)|哪见过|头一回|早该吓得)|平时见得(?:多|不少)[^。！？]{1,32}还真没(?:怎么)?见过|吓唬过不少活人[^。！？]{1,36}还真没(?:见过|碰见过)|这么一个[^，。！？]{2,14}又[^，。！？]{2,14}的(?:人|小子|苗子)|都到了这个份上[^。！？]{1,24}没一点害怕/gu
 const INDIRECT_SPEECH_SYNOPSIS_RE = /(?:解释|改口|摇头|点头|回答|开口|追问|反问|应声)说(?:自己|这|那|不用|不至于)?|摇(?:了)?摇头[，,]?说(?:这|那|不用|不要)|点(?:了)?点头[，,]?说(?:这|那|行|可以)|(?:如实)?告诉对方|说自己(?:也|稳在|没|不|只是)|问(?:对方|老人|老头|医生|主任|大夫|他|她)[^\n“”，。]{0,6}(?:到底|是不是|能不能|要不要|怎么)|(?:看着[^\n“”，。]{1,4})?问[，,](?:那|这)?(?:他|她|你)?(?:是不是|能不能|要不要|到底)|又问了一遍[，,]?(?:是不是|能不能)?|只说(?:不用|不要|行|可以|没事)/gu
 const ESSAY_SYNOPSIS_RE = /如实告诉|打量了对方|告诉对方|一点波澜都没有|生不出怕来|情绪钝一点|受力问题|专门去[^\n，。]{2,10}试了一回|这钱花得实在有点亏|简直是要他的命/gu
 const MOTIVE_TAIL_RE = /[，,](?:免得弄丢了白花|他可没打算再挨一回宰|好往外推高价货|还能省下买[^。！？]{1,8}的钱|觉得这钱花得实在有点亏)[^。！？]*。/gu
+const SPLIT_QUOTE_SANDWICH_RE = /^“[^”]+”[^“”]{1,38}[，,]“[^”]+”$/u
+const HORROR_REVEAL_CLICHE_RE = /那不是[^。！？\n]{1,14}。[\s\S]{0,120}那是一[只个张条团]|爬满了[^\n，。]{0,6}血丝|直直顶在|闷闷地响了|沉甸甸的|一下子就没了声/gu
+const SPATIAL_TOU_RE = /(?:里|外|上|前|后)头/gu
+const DEICTIC_NA_CLF_RE = /那[块张片只盏串粒本根辆股枚盒段条扇间]/gu
 const FORMAL_PSEUDO_VERNACULAR_RE = /随之|终究|整具|全教|蹿出来|迎面照着/gu
 const PRE_COLON_META_TAG_RE = /(?:端着[^\n，。：:]{1,10}|嘴上还在[^\n，。：:]{1,8}|还在替[^\n，。：:]{1,10}|盘算着[^\n，。：:]{1,10}|满口嫌弃|还嫌弃了一句|口气跟[^\n，。：:]{2,12}没两样|比[^\n，。：:]{1,8}还急)[：:]\s*“/gu
 const MICRO_MEASURE_RE = /半寸|半毫|半拍|分毫|两寸|一寸|半分|半尺|九十度|五厘米|两毫米|四毫米/gu
@@ -24,7 +28,7 @@ const ONOMATOPOEIA_RE = /咔哒|咔嚓|哐地|啪地|滋滋|哗啦|叮当|啪叽
 const SIMILE_TEMPLATE_RE = /像[^，。！？\n]{1,14}(?:一样|一般|似的|般)/gu
 const HUMAN_DISCOURSE_RE = /倒好|倒是|偏偏|索性|好容易|起先|方才|原来|好歹|大概|兴许|怕是|到底|省得|免得|好在|干脆|居然|竟然|明明|反倒|还得|总算|顺手|随手|险些|果真|哪知道|哪成想|不成|罢了|非[^，。！？]{1,8}不可/gu
 const STACKED_ATTR_RE = /[\u4e00-\u9fff\d]{4,18}、[\u4e00-\u9fff\d“”‘’]{4,24}的[\u4e00-\u9fff]{1,8}/gu
-const LONG_ATTR_RE = /(?<![，。！？；：\n“”了着过把将在往从向])[\u4e00-\u9fff\d]{16,34}的[\u4e00-\u9fff]{2,6}/gu
+const LONG_ATTR_RE = /(?<![，。！？；：\n“”了着过把将在往从向])(?:(?![的了在把给让被叫])[\u4e00-\u9fff\d]){16,34}的[\u4e00-\u9fff]{2,6}/gu
 const EMOTION_LEAK_RE = /透(?:着|出)(?:一股|一丝|一抹|几分|深深的|毫不掩饰的|居高临下的)|洋溢着|流露出|毫不掩饰的|居高临下的|说实话，|准确地说，|最离谱的是，|不仅[^。！？]{2,24}反而/gu
 const MEME_PUNCT_ONLY_RE = /^“[？?.。…！!]{2,6}”$/u
 const OPENING_TIME_RE = /(?:傍晚|清晨|午夜|凌晨|上午|下午|晚上|次日)?[零〇一二三四五六七八九十两半\d]{1,3}点(?:差一刻|半|[零〇一二三四五六七八九十\d]{1,2}分)?/u
@@ -90,7 +94,14 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
   const emotionLeakHits = (para.match(EMOTION_LEAK_RE) || []).length
   const modHits = (para.match(AI_MODIFIER_RE) || []).length
   const ticHits = (para.match(BODY_TIC_RE) || []).length
-  const memePunct = MEME_PUNCT_ONLY_RE.test(para.trim())
+  const trimmedPara = para.trim()
+  const memePunct = MEME_PUNCT_ONLY_RE.test(trimmedPara)
+  const isPureQuote = /^“[^”]+”$/u.test(trimmedPara)
+  const isSplitQuote = SPLIT_QUOTE_SANDWICH_RE.test(trimmedPara)
+  const shortStageBeat = !paraQuotes.length && !memePunct && paraChars > 0 && paraChars <= 24
+  const horrorRevealHits = (para.match(HORROR_REVEAL_CLICHE_RE) || []).length
+  const touHits = (para.match(SPATIAL_TOU_RE) || []).length
+  const naClfHits = (para.match(DEICTIC_NA_CLF_RE) || []).length
   const lex = paraChars >= 45 ? computeLexicalNaturalness(para) : null
   const denseActionCamera = Boolean(
     lex && paraChars >= 55
@@ -125,10 +136,13 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
   if (indirectSynopsisHits) risk += indirectSynopsisHits * 1.55
   if (essaySynopsisHits) risk += essaySynopsisHits * 0.95
   if (motiveTailHits) risk += motiveTailHits * 1.05
+  if (horrorRevealHits) risk += horrorRevealHits * 1.15
+  const hasDeicticStuffing = !paraQuotes.length && (touHits >= 3 || naClfHits >= 3 || (touHits >= 2 && naClfHits >= 2))
+  if (hasDeicticStuffing) risk += (Math.max(0, touHits - 1) + Math.max(0, naClfHits - 1)) * 0.65
   if (formalHits) risk += formalHits * 0.9
   if (preColonMetaHits) risk += preColonMetaHits * 1.6
   if (microHits >= 2) risk += (microHits - 1) * 1.1
-  else if (microHits === 1 && telegraphicHits >= 1) risk += 0.7
+  else if (microHits === 1 && (telegraphicHits >= 1 || horrorRevealHits >= 1)) risk += 0.7
   if (soundHits >= 2) risk += soundHits * 0.9
   else if (soundHits === 1 && (telegraphicHits >= 1 || staccatoChoppy)) risk += 0.5
   if (simileHits) risk += simileHits * 0.9
@@ -137,8 +151,17 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
   else if (modHits === 1 && ticHits === 1) risk += 0.9
   if (commaHeavy) risk += 1.4
   if (memePunct) risk += 1.4
-  // Natural colloquial discourse markers soften borderline mechanical feel (except when synopsis/motive-tail flags hit)
-  if (discourseHits > 0 && clicheHits === 0 && telegraphicHits <= 1 && indirectSynopsisHits === 0 && essaySynopsisHits === 0 && motiveTailHits === 0) {
+  // Natural colloquial discourse markers soften borderline mechanical feel (except when synopsis/motive/stuffing flags hit)
+  if (
+    discourseHits > 0
+    && clicheHits === 0
+    && telegraphicHits <= 1
+    && indirectSynopsisHits === 0
+    && essaySynopsisHits === 0
+    && motiveTailHits === 0
+    && horrorRevealHits === 0
+    && !hasDeicticStuffing
+  ) {
     risk = Math.max(0, risk - discourseHits * 0.6)
   }
 
@@ -224,6 +247,17 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
       reason: '使用了“如实告诉/打量了对方/一点波澜都没有/受力问题/实在有点亏”等作文式概括词，或在动作已显出算计后又补一句解释动机的尾句（E03）。',
       instruction: '删去“免得弄丢白花…/还能省下…/实在有点亏/没打算再挨宰”等心理动机总结句（动作演完即止），把空泛抽象词换成具体物件零件或实在触感，旁白称谓贴合视角人物日常口语（如叫“老头”不用书面“老人/对方”）。',
     }
+  } else if (horrorRevealHits > 0 || hasDeicticStuffing) {
+    hotspot = {
+      kind: horrorRevealHits > 0 ? 'horror-reveal-cliche' : 'deictic-locative-stuffing',
+      severity: 2,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: horrorRevealHits > 0
+        ? '使用了“那不是X……那是一只Y/爬满了暗红的血丝/直直顶在/闷闷地响了/沉甸甸的”等大模型悬疑揭晓套句。'
+        : `单段密集堆砌“里头/外头/前头/后头”（${touHits} 处）或“那块/那片/那只/那串”（${naClfHits} 处），呈刻意仿口语与指示词过密特征。`,
+      instruction: '去掉“那不是…那是一只…/爬满了…血丝/直直顶在/沉甸甸”等悬疑套壳与“一寸/半寸”微距词；把密集的“里头/外头/后头/前头”改回自然简省的“里/外/后/前”，已出场物件直接称呼名称（如“铜扣/钥匙/黑块”），不连用“那块/那片/那只/那串”。',
+    }
   } else if (collocationHits > 0 || preColonMetaHits > 0 || formalHits >= 2) {
     hotspot = {
       kind: 'webnovel-trope-collocation',
@@ -287,6 +321,12 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
     risk,
     paraChars,
     memePunct,
+    isPureQuote,
+    isSplitQuote,
+    hasQuote: paraQuotes.length > 0,
+    shortStageBeat,
+    touHits,
+    naClfHits,
     telegraphicHits,
     soundHits,
     simileHits,
@@ -355,10 +395,104 @@ export function analyzeProseFingerprints(text = '') {
   }
 
   const indirectSynopsisCount = scoredParagraphs.reduce((sum, item) => sum + (item.indirectSynopsisHits || 0), 0)
+  const splitQuoteIndices = []
+  const shortStageIndices = []
+  let allQuoteCount = 0
+  let pureQuoteCount = 0
+  let touTotal = 0
+  let naClfTotal = 0
+  scoredParagraphs.forEach((item, idx) => {
+    if (item.hasQuote) allQuoteCount++
+    if (item.isPureQuote) pureQuoteCount++
+    if (item.isSplitQuote) splitQuoteIndices.push(idx)
+    if (item.shortStageBeat) shortStageIndices.push(idx)
+    touTotal += item.touHits || 0
+    naClfTotal += item.naClfHits || 0
+  })
+  const splitQuoteRatio = allQuoteCount > 0 ? splitQuoteIndices.length / allQuoteCount : 0
+  const pureQuoteRatio = allQuoteCount > 0 ? pureQuoteCount / allQuoteCount : 0
+  const touPer1k = per1k(touTotal)
+  const naClfPer1k = per1k(naClfTotal)
+
+  // Detect Gemini's mechanical “前半句，”角色动作/说，“后半句” split-quote sandwich monotony
+  if (splitQuoteIndices.length >= 4 && (splitQuoteRatio >= 0.32 || (allQuoteCount >= 8 && pureQuoteRatio < 0.18))) {
+    let tagged = 0
+    for (const idx of splitQuoteIndices.slice(2)) {
+      const item = scoredParagraphs[idx]
+      item.risk += 1.25
+      if (!item.hotspot && tagged < 6) {
+        tagged++
+        item.hotspot = {
+          kind: 'split-quote-sandwich-monotony',
+          severity: 2,
+          paragraphIndex: idx,
+          paragraph: paragraphs[idx],
+          reason: `全章高频套用“‘前半句，’角色动作/说，‘后半句’”夹心台词模板（共 ${splitQuoteIndices.length}/${allQuoteCount} 处，独立单行对白仅占 ${Math.round(pureQuoteRatio * 100)}%），呈大模型标准对白分镜腔。`,
+          instruction: '删掉夹在两截台词中间的“笑了笑/盯着他/摆了摆手/指了指/他说”填空小动作，合为干净利落的独立单行对白“……”（全章独立单行对白须占对白段 55% 以上，夹心句全章最多留 2–3 处）；必要动作放回前后完整叙事段。',
+        }
+      }
+    }
+  }
+
   const narrIndices = []
   paragraphs.forEach((p, idx) => {
     if (!/^“[^”]+”$/u.test(p)) narrIndices.push(idx)
   })
+
+  // Detect consecutive "他… / 主角名…" subject-start anaphora when paired with heavy deictic "那+量词" stuffing
+  const pureNarrIndices = scoredParagraphs.map((item, idx) => (!item.hasQuote ? idx : -1)).filter(idx => idx >= 0)
+  if (naClfPer1k >= 6.0) {
+    let subjStreak = 0
+    let taggedSubj = 0
+    for (const idx of pureNarrIndices) {
+      const p = paragraphs[idx]
+      if (/^(?:他|她|林昼)/u.test(p)) {
+        subjStreak++
+        if (subjStreak >= 3) {
+          const item = scoredParagraphs[idx]
+          item.risk += 0.9
+          if (!item.hotspot && taggedSubj < 3) {
+            taggedSubj++
+            item.hotspot = {
+              kind: 'subject-start-monotony',
+              severity: 1,
+              paragraphIndex: idx,
+              paragraph: p,
+              reason: `连续 ${subjStreak} 个叙事段均以“他/主角名”机械起段且伴随密集“那+量词”指代，缺乏真人叙事的主语与视角切换。`,
+              instruction: '改从眼前的物件、声音、光线变化或时间状态自然起段（如“铁钥匙挂上铜环时碰出一声轻响…”“屋里灭了灯…”），并删减多余的“那块/那片/那只”。',
+            }
+          }
+        }
+      } else {
+        subjStreak = 0
+      }
+    }
+  }
+
+  // Detect standalone <=24-char 1-sentence stage-direction / suspense water-paragraphs
+  if (
+    shortStageIndices.length >= 4
+    && (shortStageIndices.length / Math.max(1, pureNarrIndices.length) >= 0.25)
+    && (touPer1k >= 5.0 || naClfPer1k >= 6.0 || splitQuoteRatio >= 0.32)
+  ) {
+    let taggedShort = 0
+    for (const idx of shortStageIndices) {
+      const item = scoredParagraphs[idx]
+      item.risk += 1.25
+      if (!item.hotspot && taggedShort < 4) {
+        taggedShort++
+        item.hotspot = {
+          kind: 'one-line-suspense-water-beat',
+          severity: 2,
+          paragraphIndex: idx,
+          paragraph: paragraphs[idx],
+          reason: '把单个过场动作或悬念反应单独切成一二十字的单句水段，属网文大模型悬念注水与分镜换行高频特征。',
+          instruction: '短行只留给独立纯对白（“……”），严禁单列一二十字的单句叙事水段；将其并入相邻叙事段，连着环境观察与心里实在算盘顺气写成 55–120 字完整段。',
+        }
+      }
+    }
+  }
+
   let narrParaCV = 0.5
   let threeSentNarrRatio = 0
   if (narrIndices.length >= 10) {
@@ -407,6 +541,11 @@ export function analyzeProseFingerprints(text = '') {
       indirectSynopsisCount,
       narrParaCV: Number(narrParaCV.toFixed(2)),
       threeSentNarrRatio: Number(threeSentNarrRatio.toFixed(2)),
+      splitQuoteRatio: Number(splitQuoteRatio.toFixed(2)),
+      pureQuoteRatio: Number(pureQuoteRatio.toFixed(2)),
+      shortStageNarrCount: shortStageIndices.length,
+      touPer1k,
+      naClfPer1k,
     },
     hotspots: hotspots.slice(0, 14),
     _scoredParagraphs: scoredParagraphs,
@@ -435,6 +574,11 @@ export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_T
   let bucketSounds = 0
   let bucketTelegraphic = 0
   let bucketSimiles = 0
+  let bucketSplitQuotes = 0
+  let bucketPureQuotes = 0
+  let bucketShortStage = 0
+  let bucketTou = 0
+  let bucketNaClf = 0
 
   const flushBucket = () => {
     if (!bucket.length) return
@@ -451,6 +595,17 @@ export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_T
     const actionChainPenalty = !isDialogueHeavy && bucketChars >= 160 && commaRatio > 2.4 && (leCount * 1000 / bucketChars) < 18 ? 1.3 : 0
     const soundSimilePenalty = (bucketSounds >= 2 ? 1.0 : 0) + (bucketSimiles >= 2 ? 0.9 : 0) + (bucketTelegraphic >= 2 && bucketDiscourse === 0 ? 1.2 : 0)
     const waterfallPenalty = (shortLines >= 5 && avgLineChars < 16 && bucketRisk > 0 ? 1.2 : 0) + (memeLines >= 1 && bucketRisk > 0 ? 1.0 : 0)
+    const chapSplitRatio = report.metrics?.splitQuoteRatio || 0
+    const splitSandwichPenalty = chapSplitRatio >= 0.30
+      ? (bucketSplitQuotes >= 2 && bucketPureQuotes === 0 ? 1.55 : 0) + (bucketSplitQuotes >= 3 ? 0.85 : 0)
+      : 0
+    const deicticLocativePenalty = !isDialogueHeavy
+      ? (bucketTou >= 4 ? 1.65 : bucketTou >= 3 && bucketNaClf >= 2 ? 1.35 : 0) + (bucketNaClf >= 4 ? 1.45 : bucketNaClf === 3 && bucketTou >= 2 ? 1.15 : 0)
+      : 0
+    const choppyStagePenalty = (
+      bucketShortStage >= 2
+      && (bucketTou >= 3 || bucketNaClf >= 3 || (chapSplitRatio >= 0.32 && bucketSplitQuotes >= 2))
+    ) ? 1.35 : 0
     let densityPenalty = 0
     if (bucketChars >= 140) {
       const segLex = computeLexicalNaturalness(textJoined)
@@ -464,7 +619,7 @@ export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_T
       else if (segLex.oralGlueRatio < 0.21 && (segLex.hardVerbPer1k >= 8 || segLex.anatomyPer1k >= 28)) densityPenalty += 0.8
       if (segLex.bareClfHits >= 2) densityPenalty += 0.8
     }
-    const totalRisk = bucketRisk + waterfallPenalty + lowFluencyPenalty + actionChainPenalty + soundSimilePenalty + densityPenalty
+    const totalRisk = bucketRisk + waterfallPenalty + lowFluencyPenalty + actionChainPenalty + soundSimilePenalty + densityPenalty + splitSandwichPenalty + deicticLocativePenalty + choppyStagePenalty
     // Label: 0 = human, 2 = suspected AI, 1 = AI
     const label = totalRisk >= 3.2 ? 1 : totalRisk >= 1.7 ? 2 : 0
     rawSegments.push({
@@ -482,6 +637,11 @@ export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_T
     bucketSounds = 0
     bucketTelegraphic = 0
     bucketSimiles = 0
+    bucketSplitQuotes = 0
+    bucketPureQuotes = 0
+    bucketShortStage = 0
+    bucketTou = 0
+    bucketNaClf = 0
   }
 
   for (let i = 0; i < paragraphs.length; i++) {
@@ -493,6 +653,11 @@ export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_T
     bucketSounds += item.soundHits || 0
     bucketTelegraphic += item.telegraphicHits || 0
     bucketSimiles += item.simileHits || 0
+    if (item.isSplitQuote) bucketSplitQuotes++
+    if (item.isPureQuote) bucketPureQuotes++
+    if (item.shortStageBeat) bucketShortStage++
+    bucketTou += item.touHits || 0
+    bucketNaClf += item.naClfHits || 0
     if (item.paraChars <= 16) shortLines++
     if (item.memePunct) memeLines++
     if (bucketChars >= MERGE_TARGET_CHARS && i < paragraphs.length - 1) flushBucket()
