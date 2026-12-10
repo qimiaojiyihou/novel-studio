@@ -308,7 +308,7 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
       paragraphIndex: index,
       paragraph: para,
       reason: `纯叙事段口语虚词粘合度过低（口语虚词仅 ${(lex.oralGlueRatio * 100).toFixed(0)}%，常用百字 ${(lex.common100Ratio * 100).toFixed(0)}%，朱雀绿线须 >= 27% / >= 49%），堆叠了“擦净/贴实/压紧边沿/折成方块/内侧正下方”类省虚词书面合成词，易将朱雀 AIGC 推过 0.50 临界线。`,
-      instruction: '把省虚词的书面双字合成词拆开为日常口语分析句（如把“擦净防盗门内侧猫眼正下方的灰，把底座贴实，压紧边沿”拆成“先把门里猫眼底下那点灰擦干净了，把底座贴上去，又伸手把胶带边给按实了”），自然补足“的、了、着、就、才、又、还、也、都、把、给”与人物顺手算账的念头，使该段口语虚词升至 28% 以上。',
+      instruction: '把省虚词的书面双字合成词拆开为日常口语分析句（如把“擦净防盗门内侧猫眼正下方的灰，把底座贴实，压紧边沿”拆成“先把门里猫眼底下那点灰擦干净了，把底座贴上去，又伸手把四边的胶带都按实了”），自然补足“的、了、着、就、才、又、还、也、都、倒”与人物顺手算账的念头（避免连套“把…给…”），使该段口语虚词升至 28% 以上。',
     }
   } else if (memePunct) {
     const mergedPara = index + 1 < paragraphs.length
@@ -386,14 +386,23 @@ export function analyzeProseFingerprints(text = '') {
     { label: '心想', re: /心想|心里想/u, minHits: 3 },
     { label: '黑漆漆', re: /黑漆漆|黑颜色的/u, minHits: 3 },
     { label: '老人', re: /老人/u, minHits: 6 },
+    { label: '把…给…', re: /把[^，。！？\n“”]{1,14}给/gu, minHits: 6 },
   ]
   for (const tracker of frameTrackers) {
     const hitIndices = []
-    paragraphs.forEach((p, idx) => { if (tracker.re.test(p)) hitIndices.push(idx) })
-    if (hitIndices.length >= tracker.minHits) {
-      for (const idx of hitIndices.slice(1)) {
+    let totalTrackerHits = 0
+    paragraphs.forEach((p, idx) => {
+      const m = tracker.re.global ? (p.match(tracker.re) || []) : (tracker.re.test(p) ? [1] : [])
+      if (m.length) {
+        hitIndices.push(idx)
+        totalTrackerHits += m.length
+      }
+    })
+    if (totalTrackerHits >= tracker.minHits) {
+      const skipKeep = tracker.label === '把…给…' ? 2 : 1
+      for (const idx of hitIndices.slice(skipKeep)) {
         const item = scoredParagraphs[idx]
-        item.risk += tracker.label === '老人' ? 0.55 : 1.1
+        item.risk += (tracker.label === '老人' || tracker.label === '把…给…') ? 0.55 : 1.1
         if (!item.hotspot) {
           item.hotspot = {
             kind: 'repeated-discourse-template',
@@ -401,11 +410,15 @@ export function analyzeProseFingerprints(text = '') {
             paragraphIndex: idx,
             paragraph: paragraphs[idx],
             reason: tracker.label === '老人'
-              ? `全章重复使用书面泛称“老人”达 ${hitIndices.length} 次，偏离视角人物日常口语腔。`
-              : `全章重复使用“${tracker.label}”认知转折句架达 ${hitIndices.length} 次，跨段句式自相似过高。`,
+              ? `全章重复使用书面泛称“老人”达 ${totalTrackerHits} 次，偏离视角人物日常口语腔。`
+              : tracker.label === '把…给…'
+                ? `全章重复套用“把……给……”句式达 ${totalTrackerHits} 次，口语虚字略显单一机械。`
+                : `全章重复使用“${tracker.label}”认知转折句架达 ${totalTrackerHits} 次，跨段句式自相似过高。`,
             instruction: tracker.label === '老人'
               ? '按视角人物口语身份改称“老头/这老头/那老头”或直接用“他”承接，去掉作文式“老人/对方”泛称。'
-              : '删掉显式的“起先以为/谁知道/心想”套壳词，改用自由间接引语直接顺着叙述眼下的盘算与变化，不复读相同句架。',
+              : tracker.label === '把…给…'
+                ? '全章保留 2–3 处最顺口的“把…给…”即可，其余去掉多余的“给”字（如“把刚写的那行划掉了”“把工具箱合上了”），改靠自然的“的/了/着/就/才/又/还/倒”顺气。'
+                : '删掉显式的“起先以为/谁知道/心想”套壳词，改用自由间接引语直接顺着叙述眼下的盘算与变化，不复读相同句架。',
           }
         }
       }
@@ -415,13 +428,23 @@ export function analyzeProseFingerprints(text = '') {
   const indirectSynopsisCount = scoredParagraphs.reduce((sum, item) => sum + (item.indirectSynopsisHits || 0), 0)
   const splitQuoteIndices = []
   const shortStageIndices = []
+  const bareQuoteRunThirdPlusIndices = []
   let allQuoteCount = 0
   let pureQuoteCount = 0
+  let curPureQuoteRun = 0
+  let maxPureQuoteRun = 0
   let touTotal = 0
   let naClfTotal = 0
   scoredParagraphs.forEach((item, idx) => {
     if (item.hasQuote) allQuoteCount++
-    if (item.isPureQuote) pureQuoteCount++
+    if (item.isPureQuote) {
+      pureQuoteCount++
+      curPureQuoteRun++
+      if (curPureQuoteRun > maxPureQuoteRun) maxPureQuoteRun = curPureQuoteRun
+      if (curPureQuoteRun >= 3) bareQuoteRunThirdPlusIndices.push({ idx, run: curPureQuoteRun })
+    } else {
+      curPureQuoteRun = 0
+    }
     if (item.isSplitQuote) splitQuoteIndices.push(idx)
     if (item.shortStageBeat) shortStageIndices.push(idx)
     touTotal += item.touHits || 0
@@ -446,7 +469,31 @@ export function analyzeProseFingerprints(text = '') {
           paragraphIndex: idx,
           paragraph: paragraphs[idx],
           reason: `全章高频套用“‘前半句，’角色动作/说，‘后半句’”夹心台词模板（共 ${splitQuoteIndices.length}/${allQuoteCount} 处，独立单行对白仅占 ${Math.round(pureQuoteRatio * 100)}%），呈大模型标准对白分镜腔。`,
-          instruction: '删掉夹在两截台词中间的“笑了笑/盯着他/摆了摆手/指了指/他说”填空小动作，合为干净利落的独立单行对白“……”（全章独立单行对白须占对白段 55% 以上，夹心句全章最多留 2–3 处）；必要动作放回前后完整叙事段。',
+          instruction: '删掉夹在两截台词中间的“笑了笑/盯着他/摆了摆手/指了指/他说”填空小动作，按 GPT 黄金比例混排：40%–65% 写成干净独立单行对白“……”（连续裸台词不超过 3 行），其余 35%–55% 用顺手动作+冒号引出（如“老头打开铁皮箱：‘……’”）或句尾接“‘……’林昼说。”，夹心句全章最多留 2 处。',
+        }
+      }
+    }
+  }
+
+  // Detect opposite extreme: 80%–100% unattributed bare radio-script quote stacks ("[75字等长叙事块] + [4–8行裸引号]")
+  if (allQuoteCount >= 12 && (pureQuoteRatio > 0.76 || maxPureQuoteRun >= 5)) {
+    let taggedBare = 0
+    for (const { idx, run } of bareQuoteRunThirdPlusIndices) {
+      if (run < 4 && pureQuoteRatio <= 0.85) continue
+      const item = scoredParagraphs[idx]
+      item.risk += run >= 4 ? 1.05 : 0.7
+      if (!item.hotspot && taggedBare < 5 && (run === 4 || (run === 3 && pureQuoteRatio > 0.85))) {
+        taggedBare++
+        const pairedPara = idx > 0 && scoredParagraphs[idx - 1]?.isPureQuote
+          ? `${paragraphs[idx - 1]}\n\n${paragraphs[idx]}`
+          : paragraphs[idx]
+        item.hotspot = {
+          kind: 'bare-script-dialogue-monotony',
+          severity: 2,
+          paragraphIndex: idx,
+          paragraph: pairedPara,
+          reason: `全章无归属裸引号纯对白高达 ${Math.round(pureQuoteRatio * 100)}%（${pureQuoteCount}/${allQuoteCount} 处，最长连续 ${maxPureQuoteRun} 行裸台词），与等长叙事段机械交替成“广播剧台词刷屏”模板，在朱雀中易整段卡在 0.58 疑似 AI。`,
+          instruction: '按 GPT 真人对白黄金比例混排（在 deaiRewrites 的 original 中原样复制此相邻双行对白）：给其中约 35%–50% 的裸台词接上顺手的具体小动作+冒号引出（如“老主任把钢笔一停，抬头看他：‘……’”“林昼拎着药袋退了半步：‘……’”）或句尾简短接“‘……’林昼说。”（严禁套用“‘前半句，’X笑了笑，‘后半句’”夹心模板！），使独立纯对白回落到 40%–65%、连续裸引号不超过 3 行，并穿插 4–10 字短促反问拉开台词与段落长短落差。',
         }
       }
     }
@@ -561,8 +608,10 @@ export function analyzeProseFingerprints(text = '') {
       indirectSynopsisCount,
       narrParaCV: Number(narrParaCV.toFixed(2)),
       threeSentNarrRatio: Number(threeSentNarrRatio.toFixed(2)),
+      quoteParagraphs: allQuoteCount,
       splitQuoteRatio: Number(splitQuoteRatio.toFixed(2)),
       pureQuoteRatio: Number(pureQuoteRatio.toFixed(2)),
+      maxPureQuoteRun,
       shortStageNarrCount: shortStageIndices.length,
       touPer1k,
       naClfPer1k,
@@ -594,6 +643,7 @@ export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_T
   let bucketSounds = 0
   let bucketTelegraphic = 0
   let bucketSimiles = 0
+  let bucketQuoteParas = 0
   let bucketSplitQuotes = 0
   let bucketPureQuotes = 0
   let bucketShortStage = 0
@@ -616,8 +666,17 @@ export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_T
     const soundSimilePenalty = (bucketSounds >= 2 ? 1.0 : 0) + (bucketSimiles >= 2 ? 0.9 : 0) + (bucketTelegraphic >= 2 && bucketDiscourse === 0 ? 1.2 : 0)
     const waterfallPenalty = (shortLines >= 5 && avgLineChars < 16 && bucketRisk > 0 ? 1.2 : 0) + (memeLines >= 1 && bucketRisk > 0 ? 1.0 : 0)
     const chapSplitRatio = report.metrics?.splitQuoteRatio || 0
+    const chapPureRatio = report.metrics?.pureQuoteRatio || 0
+    const chapQuoteParas = report.metrics?.quoteParagraphs || 0
+    const chapMaxPureRun = report.metrics?.maxPureQuoteRun || 0
+    const chapNarrCV = typeof report.metrics?.narrParaCV === 'number' ? report.metrics.narrParaCV : 0.5
     const splitSandwichPenalty = chapSplitRatio >= 0.30
       ? (bucketSplitQuotes >= 2 && bucketPureQuotes === 0 ? 1.55 : 0) + (bucketSplitQuotes >= 3 ? 0.85 : 0)
+      : 0
+    const bareScriptPenalty = (chapQuoteParas >= 12 && (chapPureRatio > 0.76 || chapMaxPureRun >= 5))
+      ? (bucketPureQuotes >= 3 && bucketPureQuotes === bucketQuoteParas
+        ? 1.85
+        : (bucketPureQuotes === 2 && bucketPureQuotes === bucketQuoteParas && chapPureRatio > 0.85 && chapNarrCV < 0.28 ? 1.75 : 0))
       : 0
     const deicticLocativePenalty = !isDialogueHeavy
       ? (bucketTou >= 4 ? 1.65 : bucketTou >= 3 && bucketNaClf >= 2 ? 1.35 : 0) + (bucketNaClf >= 4 ? 1.45 : bucketNaClf === 3 && bucketTou >= 2 ? 1.15 : 0)
@@ -639,7 +698,7 @@ export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_T
       else if (segLex.oralGlueRatio < 0.21 && (segLex.hardVerbPer1k >= 8 || segLex.anatomyPer1k >= 28)) densityPenalty += 0.8
       if (segLex.bareClfHits >= 2) densityPenalty += 0.8
     }
-    const totalRisk = bucketRisk + waterfallPenalty + lowFluencyPenalty + actionChainPenalty + soundSimilePenalty + densityPenalty + splitSandwichPenalty + deicticLocativePenalty + choppyStagePenalty
+    const totalRisk = bucketRisk + waterfallPenalty + lowFluencyPenalty + actionChainPenalty + soundSimilePenalty + densityPenalty + splitSandwichPenalty + bareScriptPenalty + deicticLocativePenalty + choppyStagePenalty
     // Label: 0 = human, 2 = suspected AI, 1 = AI
     const label = totalRisk >= 3.2 ? 1 : totalRisk >= 1.7 ? 2 : 0
     rawSegments.push({
@@ -657,6 +716,7 @@ export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_T
     bucketSounds = 0
     bucketTelegraphic = 0
     bucketSimiles = 0
+    bucketQuoteParas = 0
     bucketSplitQuotes = 0
     bucketPureQuotes = 0
     bucketShortStage = 0
@@ -673,6 +733,7 @@ export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_T
     bucketSounds += item.soundHits || 0
     bucketTelegraphic += item.telegraphicHits || 0
     bucketSimiles += item.simileHits || 0
+    if (item.hasQuote) bucketQuoteParas++
     if (item.isSplitQuote) bucketSplitQuotes++
     if (item.isPureQuote) bucketPureQuotes++
     if (item.shortStageBeat) bucketShortStage++
