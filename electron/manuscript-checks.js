@@ -19,10 +19,15 @@ const ESSAY_SYNOPSIS_RE = /如实告诉|打量了对方|告诉对方|一点波�
 const MOTIVE_TAIL_RE = /[，,](?:免得弄丢了白花|他可没打算再挨一回宰|好往外推高价货|还能省下买[^。！？]{1,8}的钱|觉得这钱花得实在有点亏)[^。！？]*。/gu
 const SPLIT_QUOTE_SANDWICH_RE = /^“[^”]+”[^“”]{1,38}[，,]“[^”]+”$/u
 const HORROR_REVEAL_CLICHE_RE = /那不是[^。！？\n]{1,14}。[\s\S]{0,120}那是一[只个张条团]|爬满(?:了)?[^\n，。]{0,6}血丝|直直顶在|闷闷地响了|沉甸甸的|一下子就没了声/gu
-const ATMOS_PEDANTIC_CLICHE_RE = /白得(?:有点|有些)?晃眼|照得发白|照得很清楚|晃着一片白光|混进人流(?:里)?不见了|晚风[^。！？]{0,12}吹过来|带着(?:一)?点潮气|留着(?:一)?点[^，。]{0,5}苦味|返潮起泡|并没有像[^。！？]{1,22}反倒像|细缝越拉越宽|发紫的粗血丝|冰凉的(?:铁皮|镜片)|又哑又低的笑声|又低又哑的笑声|贴着门缝(?:钻|压)|镜片这边的|要是有灰，胶带贴上去|他肯定不会这时候|根本看不到[^，。]{1,14}，紧贴在/gu
+const ATMOS_PEDANTIC_CLICHE_RE = /白得(?:有点|有些)?晃眼|照得发白|照得很清楚|晃着一片白光|混进人流(?:里)?不见了|晚风[^。！？]{0,12}吹过来|带着(?:一)?点潮气|留着(?:一)?点[^，。]{0,5}苦味|返潮起泡|并没有像[^。！？]{1,22}反倒像|细缝越拉越宽|发紫的粗血丝|冰凉的(?:铁皮|镜片)|又哑又低的笑声|又低又哑的笑声|贴着门缝(?:钻|压|往屋里钻)|镜片这边的|要是有灰，胶带贴上去|他肯定不会这时候|根本看不到[^，。]{1,14}，紧贴在|他在心里想[，,]|静静地盯着/gu
 const SPATIAL_TOU_RE = /(?:里|外|上|前|后)头/gu
 const DEICTIC_NA_CLF_RE = /那[块张片只盏串粒本根辆股枚盒段条扇间]/gu
 const FORMAL_PSEUDO_VERNACULAR_RE = /随之|终究|整具|全教|蹿出来|迎面照着/gu
+const FORMAL_WRITTEN_LEX_RE = /外侧|内侧|正下方|右下角|左下角|右上角|左上角|轮廓|对视着?|判断彻底|彻底落(?:了)?空|仍牢牢|稳稳扣在|稳稳地?停|牢牢粘在|对准位置|临近高考|临近(?:午夜|傍晚|天亮)|常规检查|提起了?防备|表面早|紧跟着|紧接着|与此同时/gu
+const POST_CLIMAX_EXPLAIN_RE = /(?:先前|刚才|原本|方才)?以为是[^，。！？\n]{1,14}的(?:判断|念头|想法|猜测)[^，。！？\n]{0,8}落(?:了)?空|门栓稳稳扣在槽里|(?:正下方|门板上)[，,]?[^。！？\n]{2,16}仍(?:旧|然)?牢牢粘在[^。！？\n]{1,10}[，,][^。！？\n]{2,16}也还挂在/gu
+const LAST_NIGHT_DEIXIS_RE = /昨(?:儿|天)?(?:夜里|晚上|半夜)|昨晚|昨夜/u
+const NIGHT_BEFORE_LAST_DEIXIS_RE = /前天(?:夜里|晚上|半夜)|前夜(?:两点|半夜|里)?/u
+const TIME_CORRECTION_RE = /不是昨|哪是昨|记错了|是前天|是前夜/u
 const PRE_COLON_META_TAG_RE = /(?:端着[^\n，。：:]{1,10}|嘴上还在[^\n，。：:]{1,8}|还在替[^\n，。：:]{1,10}|盘算着[^\n，。：:]{1,10}|满口嫌弃|还嫌弃了一句|口气跟[^\n，。：:]{2,12}没两样|比[^\n，。：:]{1,8}还急)[：:]\s*“/gu
 const MICRO_MEASURE_RE = /半寸|半毫|半拍|分毫|两寸|一寸|半分|半尺|九十度|五厘米|两毫米|四毫米/gu
 const ONOMATOPOEIA_RE = /咔哒|啪嗒|咔嚓|哐地|啪地|滋滋|哗啦|叮当|啪叽|刺啦/gu
@@ -51,8 +56,10 @@ export function computeLexicalNaturalness(text = '') {
   const n = hanChars.length
   if (!n) {
     return {
-      chars: 0, common100Ratio: 0, oralGlueRatio: 0,
+      chars: 0, unquotedChars: 0, common100Ratio: 0, oralGlueRatio: 0,
       oralFlowPer1k: 0, attrDePer1k: 0, deToFlowRatio: 0,
+      formalWrittenHits: 0, formalWrittenPer1k: 0,
+      heShePer1k: 0, pronounPer1k: 0, deComplementPer1k: 0,
       hardVerbPer1k: 0, anatomyPer1k: 0, bareClfHits: 0,
     }
   }
@@ -67,6 +74,11 @@ export function computeLexicalNaturalness(text = '') {
   const bareClfHits = (source.match(BARE_CLASSIFIER_RE) || []).length
   const flowHits = (source.match(ORAL_FLOW_RE) || []).length
   const oralFlowPer1k = Number(((flowHits * 1000) / n).toFixed(1))
+  const formalWrittenHits = (source.match(FORMAL_WRITTEN_LEX_RE) || []).length
+  const formalWrittenPer1k = Number(((formalWrittenHits * 1000) / n).toFixed(1))
+  const heSheHits = (source.match(/[他她它]/gu) || []).length
+  const pronounHits = (source.match(/[我你您咱他她它]/gu) || []).length
+  const deComplementHits = (source.match(/得/gu) || []).length
   const unquoted = source.replace(/“[^”]*”/gu, '').replace(NON_ATTR_DE_RE, '')
   const unqHan = (unquoted.match(/[\u3400-\u4dbf\u4e00-\u9fff]/gu) || []).length
   const attrDeHits = (unquoted.match(/[\u3400-\u4dbf\u4e00-\u9fff]的[\u3400-\u4dbf\u4e00-\u9fff]/gu) || []).length
@@ -74,11 +86,17 @@ export function computeLexicalNaturalness(text = '') {
   const deToFlowRatio = Number((attrDePer1k / Math.max(2, oralFlowPer1k)).toFixed(2))
   return {
     chars: n,
+    unquotedChars: unqHan,
     common100Ratio: Number((c100 / n).toFixed(3)),
     oralGlueRatio: Number((glue / n).toFixed(3)),
     oralFlowPer1k,
     attrDePer1k,
     deToFlowRatio,
+    formalWrittenHits,
+    formalWrittenPer1k,
+    heShePer1k: Number(((heSheHits * 1000) / n).toFixed(1)),
+    pronounPer1k: Number(((pronounHits * 1000) / n).toFixed(1)),
+    deComplementPer1k: Number(((deComplementHits * 1000) / n).toFixed(1)),
     hardVerbPer1k: Number(((hardVerbs * 1000) / n).toFixed(1)),
     anatomyPer1k: Number(((anatomyParts * 1000) / n).toFixed(1)),
     bareClfHits,
@@ -102,6 +120,8 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
   const essaySynopsisHits = (para.match(ESSAY_SYNOPSIS_RE) || []).length
   const motiveTailHits = (para.match(MOTIVE_TAIL_RE) || []).length
   const formalHits = (para.match(FORMAL_PSEUDO_VERNACULAR_RE) || []).length
+  const formalLexHits = (para.match(FORMAL_WRITTEN_LEX_RE) || []).length
+  const postClimaxHits = (para.match(POST_CLIMAX_EXPLAIN_RE) || []).length
   const preColonMetaHits = (para.match(PRE_COLON_META_TAG_RE) || []).length
   const microHits = (para.match(MICRO_MEASURE_RE) || []).length
   const soundHits = (para.match(ONOMATOPOEIA_RE) || []).length
@@ -170,6 +190,8 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
   const hasDeicticStuffing = !paraQuotes.length && (touHits >= 3 || naClfHits >= 3 || (touHits >= 2 && naClfHits >= 2))
   if (hasDeicticStuffing) risk += (Math.max(0, touHits - 1) + Math.max(0, naClfHits - 1)) * 0.65
   if (formalHits) risk += formalHits * 0.9
+  if (formalLexHits >= 3) risk += (formalLexHits - 1) * 0.65
+  if (postClimaxHits) risk += postClimaxHits * 1.65
   if (preColonMetaHits) risk += preColonMetaHits * 1.6
   if (microHits >= 2) risk += (microHits - 1) * 1.1
   else if (microHits === 1 && (telegraphicHits >= 1 || horrorRevealHits >= 1)) risk += 0.7
@@ -191,6 +213,8 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
     && indirectSynopsisHits === 0
     && essaySynopsisHits === 0
     && motiveTailHits === 0
+    && postClimaxHits === 0
+    && formalLexHits < 3
     && horrorRevealHits === 0
     && atmosPedanticHits === 0
     && !hasDeicticStuffing
@@ -272,6 +296,15 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
       paragraph: para,
       reason: '把本该当场你来我往的对手戏台词压成了“解释说自己…/摇头说…/问是不是…/只说不用/告诉对方”这类间接引语转述梗概，极易在朱雀中被整段判为大纲扩写疑似 AI。',
       instruction: '把间接转述拆回带引号（“……”）的现场直接对白交锋（可用双换行 \\n\\n 拆成 2–5 个短促来回段落，说带代词与语气词的日常活话），把“老人/对方/如实告诉/受力问题”换成贴合人物身份的口语词（如“老头”）和具体零件手艺细节，删掉段尾“免得白花钱/实在有点亏/省下买…的钱”等重复解释动机的尾句。',
+    }
+  } else if (postClimaxHits > 0) {
+    hotspot = {
+      kind: 'post-climax-explanation-or-inventory',
+      severity: 2,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: '在惊悚或包袱翻出后追加了“先前以为是X的判断彻底落了空”式事后总结句，或逐件罗列“防盗门仍关着、门栓稳稳扣着、某物仍牢牢粘在铁皮上”的静态道具清单（违反 E03/E04 且书面词骤增）。',
+      instruction: '彻底删掉“先前以为是…的判断彻底落了空”这类替读者做阅读理解的解释句，并删掉重复确认前文已贴牢/锁好道具的“门栓稳稳扣在槽里…某物仍牢牢粘在铁皮上”清单句；只保留主角当下最干净的一个反应或隔门盯着看的定格动作（注意保留章末必需的核心结局动作）。',
     }
   } else if (essaySynopsisHits > 0 || motiveTailHits > 0) {
     hotspot = {
@@ -432,6 +465,8 @@ export function analyzeProseFingerprints(text = '') {
     { label: '黑漆漆', re: /黑漆漆|黑颜色的/u, minHits: 3 },
     { label: '老人', re: /老人/u, minHits: 6 },
     { label: '把…给…', re: /把[^，。！？\n“”]{1,14}给/gu, minHits: 6 },
+    { label: '怎么算都', re: /怎么算都/gu, minHits: 2 },
+    { label: '不划算/划不来', re: /不划算|划不来/gu, minHits: 3 },
   ]
   for (const tracker of frameTrackers) {
     const hitIndices = []
@@ -449,6 +484,7 @@ export function analyzeProseFingerprints(text = '') {
         const item = scoredParagraphs[idx]
         item.risk += (tracker.label === '老人' || tracker.label === '把…给…') ? 0.55 : 1.1
         if (!item.hotspot) {
+          const isCatchphrase = tracker.label === '怎么算都' || tracker.label === '不划算/划不来'
           item.hotspot = {
             kind: 'repeated-discourse-template',
             severity: 2,
@@ -458,14 +494,48 @@ export function analyzeProseFingerprints(text = '') {
               ? `全章重复使用书面泛称“老人”达 ${totalTrackerHits} 次，偏离视角人物日常口语腔。`
               : tracker.label === '把…给…'
                 ? `全章重复套用“把……给……”句式达 ${totalTrackerHits} 次，口语虚字略显单一机械。`
-                : `全章重复使用“${tracker.label}”认知转折句架达 ${totalTrackerHits} 次，跨段句式自相似过高。`,
+                : isCatchphrase
+                  ? `全章跨场重复套用“${tracker.label}”算账口头禅达 ${totalTrackerHits} 次，既损伤人物语言鲜活度，又呈分场提示词复读痕迹。`
+                  : `全章重复使用“${tracker.label}”认知转折句架达 ${totalTrackerHits} 次，跨段句式自相似过高。`,
             instruction: tracker.label === '老人'
               ? '按视角人物口语身份改称“老头/这老头/那老头”或直接用“他”承接，去掉作文式“老人/对方”泛称。'
               : tracker.label === '把…给…'
                 ? '全章保留 2–3 处最顺口的“把…给…”即可，其余去掉多余的“给”字（如“把刚写的那行划掉了”“把工具箱合上了”），改靠自然的“的/了/着/就/才/又/还/倒”顺气。'
-                : '删掉显式的“起先以为/谁知道/心想”套壳词，改用自由间接引语直接顺着叙述眼下的盘算与变化，不复读相同句架。',
+                : isCatchphrase
+                  ? '全章最多保留 1 处“怎么算都…/不划算”，本段删去该句套壳，直接落到具体工时或物件价值上（例如“住三天顶拆一周废电机，这床位哪住得起”“白捡块厚黄铜，卖废品也能换两三块”），让每场的精明算盘各有鲜活说法。'
+                  : '删掉显式的“起先以为/谁知道/心想”套壳词，改用自由间接引语直接顺着叙述眼下的盘算与变化，不复读相同句架。',
           }
         }
+      }
+    }
+  }
+
+  // Detect cross-turn / adjacent-paragraph temporal deixis mismatch (e.g. asking "昨儿夜里" and answering "前夜两点" without correction)
+  for (let i = 0; i < paragraphs.length - 1; i++) {
+    const pA = paragraphs[i]
+    if (TIME_CORRECTION_RE.test(pA)) continue
+    const aLast = LAST_NIGHT_DEIXIS_RE.test(pA) && !NIGHT_BEFORE_LAST_DEIXIS_RE.test(pA)
+    const aBeforeLast = NIGHT_BEFORE_LAST_DEIXIS_RE.test(pA) && !LAST_NIGHT_DEIXIS_RE.test(pA)
+    if (!aLast && !aBeforeLast) continue
+    for (let j = i + 1; j <= Math.min(paragraphs.length - 1, i + 2); j++) {
+      const pB = paragraphs[j]
+      if (TIME_CORRECTION_RE.test(pB)) break
+      const bLast = LAST_NIGHT_DEIXIS_RE.test(pB) && !NIGHT_BEFORE_LAST_DEIXIS_RE.test(pB)
+      const bBeforeLast = NIGHT_BEFORE_LAST_DEIXIS_RE.test(pB) && !LAST_NIGHT_DEIXIS_RE.test(pB)
+      if ((aLast && bBeforeLast) || (aBeforeLast && bLast)) {
+        const item = scoredParagraphs[i]
+        item.risk += 1.25
+        if (!item.hotspot) {
+          item.hotspot = {
+            kind: 'temporal-deixis-mismatch',
+            severity: 2,
+            paragraphIndex: i,
+            paragraph: j === i + 1 ? `${pA}\n\n${pB}` : pA,
+            reason: '相邻对话或叙述的时间指代前后打架（一处说“昨儿夜里/昨晚”，紧接着另一处答“前夜/前天夜里”且无纠错说明），存在明显时间词错位穿帮。',
+            instruction: '在 deaiRewrites 的 original 中原样复制此段落（若含双换行 \\n\\n 则一并复制），将两处时间词统一为全章一致的时间锚点（如统一用“前天夜里/前夜”或统一用“昨晚/昨夜”）。',
+          }
+        }
+        break
       }
     }
   }
@@ -630,10 +700,12 @@ export function analyzeProseFingerprints(text = '') {
     }
   }
 
-  // ~420-Han-char window check (matching Zhuque's ~512 Chinese BERT token chunks, AUC = 1.000 across 14 real segments):
-  // Every ~420-char window must sustain spoken serial-verb flow (oralFlowPer1k >= 28) outnumbering unquoted attributive "X的Y" (deToFlowRatio < 1.02, attrDePer1k < 36).
+  // ~420-Han-char window check (matching Zhuque's ~512 Chinese BERT token chunks, 16/16 AUC = 1.000 across real segments):
+  // Every ~420-char window must sustain spoken serial-verb flow, everyday common-100 vernacular (>= 46.2%),
+  // low formal spatial/stage-manual vocabulary (< 4.2‰), and natural POV pronoun continuity in solo narration.
   const lowFlowWindowParaSet = new Set()
   let lowFlowWindowCount = 0
+  let formalRegisterWindowCount = 0
   if (chars >= 900 && paragraphs.length >= 8) {
     const winGroups = []
     let curIdxs = []
@@ -654,18 +726,30 @@ export function analyzeProseFingerprints(text = '') {
     for (const idxs of winGroups) {
       const winText = idxs.map(i => paragraphs[i]).join('\n\n')
       const winLex = computeLexicalNaturalness(winText)
-      const windowFails = (
+      const attrDeImbalance = (
         (winLex.oralFlowPer1k < 28.0 && winLex.deToFlowRatio >= 1.02)
         || (winLex.attrDePer1k >= 36.0 && winLex.deToFlowRatio >= 1.12)
         || (winLex.oralFlowPer1k < 24.5 && winLex.attrDePer1k >= 11.0)
       )
-      if (!windowFails) continue
+      const formalOrLowVernacular = (
+        (winLex.formalWrittenHits >= 2 && winLex.formalWrittenPer1k >= 4.2)
+        || (winLex.chars >= 260 && (
+          winLex.common100Ratio < 0.442
+          || (winLex.common100Ratio < 0.462 && (winLex.oralGlueRatio < 0.228 || winLex.formalWrittenHits >= 1 || winLex.pronounPer1k < 9.0))
+        ))
+      )
+      const pronounDropout = winLex.unquotedChars >= 250 && winLex.pronounPer1k < 8.5 && winLex.heShePer1k < 4.5
+      if (!attrDeImbalance && !formalOrLowVernacular && !pronounDropout) continue
       lowFlowWindowCount++
+      if (formalOrLowVernacular || pronounDropout) formalRegisterWindowCount++
       for (const idx of idxs) lowFlowWindowParaSet.add(idx)
       const ranked = idxs
         .map(idx => {
           const pLex = computeLexicalNaturalness(paragraphs[idx])
-          return { idx, chars: scoredParagraphs[idx].paraChars, score: (pLex.attrDePer1k * 1.15) - pLex.oralFlowPer1k }
+          const score = attrDeImbalance
+            ? (pLex.attrDePer1k * 1.15) - pLex.oralFlowPer1k
+            : (pLex.formalWrittenPer1k * 2.4) + Math.max(0, 0.50 - pLex.common100Ratio) * 120 - pLex.heShePer1k * 0.5
+          return { idx, chars: scoredParagraphs[idx].paraChars, score }
         })
         .filter(x => x.chars >= 28)
         .sort((a, b) => b.score - a.score)
@@ -674,14 +758,32 @@ export function analyzeProseFingerprints(text = '') {
         const item = scoredParagraphs[cand.idx]
         if (!item.hotspot && winTagged < 2) {
           winTagged++
-          item.hotspot = {
-            kind: 'window-attributive-de-imbalance',
-            severity: 2,
-            paragraphIndex: cand.idx,
-            paragraph: paragraphs[cand.idx],
-            reason: `所在 ~450 字朱雀检测窗口定语“的”偏密或口语顺承词不足（窗口定语“的” ${winLex.attrDePer1k}‰、顺承词“就/才/又/还/再/先”仅 ${winLex.oralFlowPer1k}‰，定语/顺承比 ${winLex.deToFlowRatio}，绿线须顺承词 >= 32‰ 且比值 <= 0.85）。`,
-            instruction: '削减本段名词前的“X的Y”静态定语修饰，把句子拆成主语直出+按时间先后推进的口语动作与算账链，自然加入“早、刚、先、又、才、就、还、再、倒、干脆、顺手、好歹”串起谓语（台词问答也带上“就/才/还/真/倒”口语词），拉高整个窗口的口语顺承流。',
-          }
+          item.hotspot = attrDeImbalance
+            ? {
+                kind: 'window-attributive-de-imbalance',
+                severity: 2,
+                paragraphIndex: cand.idx,
+                paragraph: paragraphs[cand.idx],
+                reason: `所在 ~450 字朱雀检测窗口定语“的”偏密或口语顺承词不足（窗口定语“的” ${winLex.attrDePer1k}‰、顺承词“就/才/又/还/再/先”仅 ${winLex.oralFlowPer1k}‰，定语/顺承比 ${winLex.deToFlowRatio}，绿线须顺承词 >= 32‰ 且比值 <= 0.85）。`,
+                instruction: '削减本段名词前的“X的Y”静态定语修饰，把句子拆成主语直出+按时间先后推进的口语动作与算账链，自然加入“早、刚、先、又、才、就、还、再、倒、干脆、顺手、好歹”串起谓语（台词问答也带上“就/才/还/真/倒”口语词），拉高整个窗口的口语顺承流。',
+              }
+            : pronounDropout && !formalOrLowVernacular
+              ? {
+                  kind: 'window-pronoun-dropout-stage-manual',
+                  severity: 2,
+                  paragraphIndex: cand.idx,
+                  paragraph: paragraphs[cand.idx],
+                  reason: `所在 ~450 字独处叙事窗口几乎没有“他/我/你”代词衔接（第三人称代词仅 ${winLex.heShePer1k}‰，总代词仅 ${winLex.pronounPer1k}‰，真人绿标窗口均在 14‰–35‰），反复直呼全名或拿死物作主语，呈生硬舞台说明书腔。`,
+                  instruction: '视角人物点名出场后，后续动作与盘算正常用“他”自然顺承（不要把“钥匙顺手挂上铜环”写成无主语死物自发动作，也不要段段重复主角全名），并用日常口语与“V+得+…”补语（如“贴得挺牢/挡得严严实实”）把常用百字占比拉回 50% 左右。',
+                }
+              : {
+                  kind: 'window-formal-register-or-low-vernacular',
+                  severity: 2,
+                  paragraphIndex: cand.idx,
+                  paragraph: paragraphs[cand.idx],
+                  reason: `所在 ~450 字朱雀检测窗口书面空间/总结词偏重或白话常用字不足（常用百字 ${(winLex.common100Ratio * 100).toFixed(1)}% < 48%，书面词 ${winLex.formalWrittenPer1k}‰，代词 ${winLex.pronounPer1k}‰），极易把朱雀窗口推至 0.55–0.60 疑似 AI。`,
+                  instruction: '把本段中的书面方位与公文词（如“外侧/内侧/正下方/右下角/对准位置/轮廓/对视着/临近/常规检查/提起了防备/紧跟着/仍牢牢/稳稳扣在”）全部换成平实口语（如“门外/门里/猫眼底下/纸角上/贴上去/粘得挺牢/盯着看/快高考了/普通检查/留了个心眼”），人物连续动作自然用“他”顺承，多用“的、了、得、就、才、还”日常白话字把常用百字拉到 50% 以上。',
+                }
         }
       }
     }
@@ -708,7 +810,11 @@ export function analyzeProseFingerprints(text = '') {
       oralFlowPer1k: chapterLex.oralFlowPer1k,
       attrDePer1k: chapterLex.attrDePer1k,
       deToFlowRatio: chapterLex.deToFlowRatio,
+      formalWrittenPer1k: chapterLex.formalWrittenPer1k,
+      heShePer1k: chapterLex.heShePer1k,
+      pronounPer1k: chapterLex.pronounPer1k,
       lowFlowWindowCount,
+      formalRegisterWindowCount,
       hardVerbPer1k: chapterLex.hardVerbPer1k,
       anatomyPer1k: chapterLex.anatomyPer1k,
       indirectSynopsisCount,

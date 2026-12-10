@@ -224,9 +224,15 @@ test('Gemini 仅在相邻场明确关联时发送入口事实，不引入后续�
   assert.doesNotMatch(compileChapterScene({ input, scenes: other, index: 0 }).messages[1].content, /相邻场景的已确认交接/)
   other[1].entryState = '周晴在药店替母亲买了感冒药。'
   assert.doesNotMatch(compileChapterScene({ input, scenes: other, index: 0 }).messages[1].content, /相邻场景的已确认交接/)
-  const ledgerScenes = [{ pov: '周晴', exitState: '周晴带走铜扣。' }, { pov: '周晴', entryState: '周晴把铜扣放在柜台。' }]
+  const ledgerScenes = [
+    { pov: '周晴', exitState: '周晴带走铜扣。', continuityRisks: ['铜扣需在第1章末粘在门后猫眼下，供第2章危急关头复用'] },
+    { pov: '周晴', entryState: '周晴把铜扣放在柜台。' },
+  ]
   const ledger = { characters: [{ character: '周晴', possessions: ['铜扣'] }] }
-  assert.match(compileChapterScene({ input, scenes: ledgerScenes, index: 0, worldLedger: ledger }).messages[1].content, /周晴把铜扣放在柜台/)
+  const handoffPrompt = compileChapterScene({ input, scenes: ledgerScenes, index: 0, worldLedger: ledger }).messages[1].content
+  assert.match(handoffPrompt, /周晴把铜扣放在柜台/)
+  assert.match(handoffPrompt, /严禁让本场人物在台词中提前点破下一场才临时起意的物件用法/)
+  assert.match(handoffPrompt, /严禁在本场由配角台词或旁白提前点破剧透/)
 })
 
 test('scene writing checkpoints completed scenes and resumes from the failed scene on retry', async () => {
