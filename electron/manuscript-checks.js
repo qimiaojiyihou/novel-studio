@@ -26,6 +26,11 @@ const FORMAL_PSEUDO_VERNACULAR_RE = /随之|终究|整具|全教|蹿出来|迎�
 const FORMAL_WRITTEN_LEX_RE = /外侧|内侧|正下方|右下角|左下角|右上角|左上角|轮廓|对视着?|判断彻底|彻底落(?:了)?空|仍牢牢|稳稳扣在|稳稳地?停|牢牢粘在|对准位置|临近高考|临近(?:午夜|傍晚|天亮)|常规检查|提起了?防备|表面早|紧跟着|紧接着|与此同时|独自|纹丝不动|缓慢分开|随后|拿取顺手|密密麻麻/gu
 const ACTION_COLON_FILLER_RE = /(?:往椅背上一靠|把(?:钢笔|圆珠笔|笔)往[^，。：:]{1,8}一搁|在纸上点了两下|把桌边的[^，。：:]{1,6}往[^，。：:]{1,6}推了推|盯着他看了两秒[^：:]{0,14})[：:]\s*“/gu
 const POST_CLIMAX_EXPLAIN_RE = /(?:先前|刚才|原本|方才)?以为是[^，。！？\n]{1,14}的(?:判断|念头|想法|猜测)[^，。！？\n]{0,8}落(?:了)?空|门栓稳稳扣在槽里|(?:正下方|门板上)[，,]?[^。！？\n]{2,16}仍(?:旧|然)?牢牢粘在[^。！？\n]{1,10}[，,][^。！？\n]{2,16}也还挂在/gu
+const COGNITIVE_REVEAL_SCAFFOLD_RE = /本以为[^。！？\n]{1,32}(?:压根|并没有|却没|谁知)|再一看才发觉不对|发觉不对[，,][^。！？\n]{0,26}原来是|我坐了[二三]十年诊[^。！？\n]{0,28}头一个|倒又想起|脚边放着[^。！？\n]{2,24}[，,]倒盯着/gu
+const PROCEDURAL_XIAN_RE = /先(?!前|生|祖|人|辈|天|例|锋)/gu
+const MODAL_DAO_RE = /倒(?!挂|吊|数|塌|下|水|茶|影|退|贴|角|霉|闭|手|车|腾)/gu
+const FAKE_COLLOQUIAL_FILLER_RE = /好歹|八成|顺手|干脆|这才|压根|没准|合着/gu
+const OTHER_NAMED_SPEAKER_ACT_RE = /(?:老主任|主任|老头|大爷|大夫|医生|老师傅|老人)(?:[^“”\n]{0,26})(?:说|问|道|划|合上|放回|推|看|盯|笑|叹|摇|点|摆)/u
 const LAST_NIGHT_DEIXIS_RE = /昨(?:儿|天)?(?:夜里|晚上|半夜)|昨晚|昨夜/u
 const NIGHT_BEFORE_LAST_DEIXIS_RE = /前天(?:夜里|晚上|半夜)|前夜(?:两点|半夜|里)?/u
 const TIME_CORRECTION_RE = /不是昨|哪是昨|记错了|是前天|是前夜/u
@@ -33,7 +38,7 @@ const PRE_COLON_META_TAG_RE = /(?:端着[^\n，。：:]{1,10}|嘴上还在[^\n�
 const MICRO_MEASURE_RE = /半寸|半毫|半拍|分毫|两寸|一寸|半分|半尺|九十度|五厘米|两毫米|四毫米/gu
 const ONOMATOPOEIA_RE = /咔哒|啪嗒|咔嚓|哐地|啪地|滋滋|哗啦|叮当|啪叽|刺啦/gu
 const SIMILE_TEMPLATE_RE = /像[^，。！？\n]{1,14}(?:一样|一般|似的|般)/gu
-const HUMAN_DISCOURSE_RE = /倒好|倒是|偏偏|索性|好容易|起先|方才|原来|好歹|大概|兴许|怕是|到底|省得|免得|好在|干脆|居然|竟然|明明|反倒|还得|总算|顺手|随手|险些|果真|哪知道|哪成想|不成|罢了|非[^，。！？]{1,8}不可/gu
+const HUMAN_DISCOURSE_RE = /倒好|倒是|偏偏|索性|好容易|起先|方才|大概|兴许|怕是|到底|省得|免得|好在|居然|竟然|明明|反倒|总算|随手|险些|果真|哪知道|哪成想|不成|罢了/gu
 const STACKED_ATTR_RE = /[\u4e00-\u9fff\d]{4,18}、[\u4e00-\u9fff\d“”‘’]{4,24}的[\u4e00-\u9fff]{1,8}/gu
 const LONG_ATTR_RE = /(?<![，。！？；：\n“”了着过把将在往从向])(?:(?![的了在把给让被叫])[\u4e00-\u9fff\d]){16,34}的[\u4e00-\u9fff]{2,6}/gu
 const EMOTION_LEAK_RE = /透(?:着|出)(?:一股|一丝|一抹|几分|深深的|毫不掩饰的|居高临下的)|洋溢着|流露出|毫不掩饰的|居高临下的|说实话，|准确地说，|最离谱的是，|不仅[^。！？]{2,24}反而/gu
@@ -126,6 +131,7 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
   const formalHits = (para.match(FORMAL_PSEUDO_VERNACULAR_RE) || []).length
   const formalLexHits = (para.match(FORMAL_WRITTEN_LEX_RE) || []).length
   const postClimaxHits = (para.match(POST_CLIMAX_EXPLAIN_RE) || []).length
+  const cognitiveScaffoldHits = (para.match(COGNITIVE_REVEAL_SCAFFOLD_RE) || []).length
   const preColonMetaHits = (para.match(PRE_COLON_META_TAG_RE) || []).length
   const microHits = (para.match(MICRO_MEASURE_RE) || []).length
   const soundHits = (para.match(ONOMATOPOEIA_RE) || []).length
@@ -196,6 +202,7 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
   if (formalHits) risk += formalHits * 0.9
   if (formalLexHits >= 3) risk += (formalLexHits - 1) * 0.65
   if (postClimaxHits) risk += postClimaxHits * 1.65
+  if (cognitiveScaffoldHits) risk += cognitiveScaffoldHits * 1.85
   if (preColonMetaHits) risk += preColonMetaHits * 1.6
   if (microHits >= 2) risk += (microHits - 1) * 1.1
   else if (microHits === 1 && (telegraphicHits >= 1 || horrorRevealHits >= 1)) risk += 0.7
@@ -218,6 +225,7 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
     && essaySynopsisHits === 0
     && motiveTailHits === 0
     && postClimaxHits === 0
+    && cognitiveScaffoldHits === 0
     && formalLexHits < 3
     && horrorRevealHits === 0
     && atmosPedanticHits === 0
@@ -301,6 +309,15 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
       reason: '把本该当场你来我往的对手戏台词压成了“解释说自己…/摇头说…/问是不是…/只说不用/告诉对方”这类间接引语转述梗概，极易在朱雀中被整段判为大纲扩写疑似 AI。',
       instruction: '把间接转述拆回带引号（“……”）的现场直接对白交锋（可用双换行 \\n\\n 拆成 2–5 个短促来回段落，说带代词与语气词的日常活话），把“老人/对方/如实告诉/受力问题”换成贴合人物身份的口语词（如“老头”）和具体零件手艺细节，删掉段尾“免得白花钱/实在有点亏/省下买…的钱”等重复解释动机的尾句。',
     }
+  } else if (cognitiveScaffoldHits > 0) {
+    hotspot = {
+      kind: 'cognitive-reveal-scaffolding',
+      severity: 2,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: '在转折或惊悚揭晓处使用了“他本以为…可压根没…倒像…他再一看才发觉不对…原来是…”式阅读理解解释套壳、老套捧哏（“我坐了三十年诊…头一个”）或无转折乱塞“倒盯着/倒又想起”伪口语词。',
+      instruction: '彻底删掉“他本以为…可那东西压根没…他再一看才发觉不对…原来是…”等认知过渡解释（以及“坐了三十年诊…头一个”套话和错位的“倒”字），在异象发生处果断分段直切感官画面本身，演完即止。',
+    }
   } else if (postClimaxHits > 0) {
     hotspot = {
       kind: 'post-climax-explanation-or-inventory',
@@ -335,7 +352,7 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
           ? '出现了大模型惯用的景物氛围套写（如“白灯照得发白/晚风带着潮气/混进人流/药苦味/返潮起泡/冰凉的铁皮/又哑又低的笑声/并没有像…反倒像”）或替读者解释生活常识的补白句。'
           : `单段密集堆砌“里头/外头/前头/后头”（${touHits} 处）或“那块/那片/那只/那串”（${naClfHits} 处），呈刻意仿口语与指示词过密特征。`,
       instruction: atmosPedanticHits > 0 && horrorRevealHits === 0
-        ? '删去环境光影/晚风潮气/药苦味渲染套话、“并没有像…反倒像…”对比句壳与解释常识的多余句子（如不用解释“有灰胶带会翘”或“根本看不到楼道”），直接用光杆名词加“早、先、又、才、就、还”按动作先后往下推。'
+        ? '删去环境光影/晚风潮气/药苦味渲染套话、“并没有像…反倒像…”对比句壳与解释常识的多余句子，改用普通日常动词加趋向/结果补语平实推进动作。'
         : '去掉“那不是…那是一只…/爬满了…血丝/直直顶在/沉甸甸”等悬疑套壳与“一寸/半寸”微距词；把密集的“里头/外头/后头/前头”改回自然简省的“里/外/后/前”，已出场物件直接称呼名称（如“铜扣/钥匙/黑块”），不连用“那块/那片/那只/那串”。',
     }
   } else if (collocationHits > 0 || preColonMetaHits > 0 || formalHits >= 2) {
@@ -381,7 +398,7 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
       paragraphIndex: index,
       paragraph: para,
       reason: `纯叙事段口语顺承粘合度过低（口语虚词仅 ${(lex.oralGlueRatio * 100).toFixed(0)}%，常用百字 ${(lex.common100Ratio * 100).toFixed(0)}%，顺承词仅 ${lex.oralFlowPer1k}‰），堆叠了“擦净/贴实/压紧边沿/折成方块/内侧正下方”类省虚词书面合成词，易将朱雀 AIGC 推过 0.50 临界线。`,
-      instruction: '把省虚词的书面双字合成词拆开为按时间推进的口语动作链（如把“擦净防盗门内侧猫眼正下方的灰，把底座贴实，压紧边沿”拆成“先把门里猫眼底下那点灰擦干净了，把底座贴上去，这才横一道竖一道拉出胶带，又伸手把四边都按实了”），补足“早、刚、先、又、才、就、还、再、倒”顺承词（不要往名词前堆“X的Y”定语，也避免连套“把…给…”）。',
+      instruction: '把省虚词的书面双字合成词化开为普通动词加自然趋向/结果补语的家常白话（如把“擦净防盗门内侧猫眼正下方的灰，把底座贴实，压紧边沿”化为“拿抹布抹掉防盗门猫眼底下的灰，把底座按上去缠了几道胶带，顺着边角压平”），保留日常“的/了/着/得”，不套用“先…再…这才…”机械工序句。',
     }
   } else if (attrDeHeavyLowFlow) {
     hotspot = {
@@ -389,8 +406,8 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
       severity: 2,
       paragraphIndex: index,
       paragraph: para,
-      reason: `纯叙事段堆叠过多“X的Y”静态前置定语且缺少口语顺承副词（定语“的”高达 ${lex.attrDePer1k}‰，顺承词“就/才/又/还/再/先”仅 ${lex.oralFlowPer1k}‰，定语/顺承比 ${lex.deToFlowRatio} > 0.90），呈典型大模型左分支修饰翻译腔。`,
-      instruction: '砍掉名词前多余的“X的Y”修饰贴纸，改用光杆名词作主语+按时间先后串起的谓语短句，充足用上“早、刚、先、又、才、就、还、再、倒、干脆、顺手、好歹”（如把“桌边喝空的口服液瓶子还没收，以前买来的塑料粘钩老掉”改为“桌边那支口服液刚喝空还没收，先前买过一回塑料粘钩，贴上没两天就掉了”），使定语“的”降至 22‰ 以下、顺承词升至 35‰ 以上。',
+      reason: `纯叙事段堆叠过多“X的Y”静态前置定语且缺少自然谓语推进（定语“的”高达 ${lex.attrDePer1k}‰，顺承词仅 ${lex.oralFlowPer1k}‰，定语/顺承比 ${lex.deToFlowRatio} > 0.90），呈典型大模型左分支修饰翻译腔。`,
+      instruction: '砍掉名词前多余的“X的Y”修饰贴纸，改用简短主语加具体动作与结果补语顺着往下写（如把“桌边喝空的口服液瓶子还没收，以前买来的塑料粘钩老掉”改为“桌边那支口服液刚喝空还没收，以前买过一回塑料粘钩，贴上没两天就掉了”），不要硬塞“八成/好歹/顺手”口头禅。',
     }
   } else if (memePunct) {
     const mergedPara = index + 1 < paragraphs.length
@@ -677,6 +694,99 @@ export function analyzeProseFingerprints(text = '') {
     }
   }
 
+  // Detect cross-speaker ambiguous bare "他" paragraph starts, monotonous >=140-char solo bricks, and fake-colloquial procedural particle stuffing
+  const endsWithOtherActor = (p = '') => {
+    const lastSent = String(p).split(/[。！？]+/u).map(s => s.trim()).filter(Boolean).at(-1) || ''
+    if (!OTHER_NAMED_SPEAKER_ACT_RE.test(lastSent)) return false
+    if (/[，,]\s*(?:林昼|许照|陈默|他(?!们))[^，,]*$/u.test(lastSent)) return false
+    return !/(?:林昼|许照|陈默)[^。！？\n]*$/u.test(lastSent)
+  }
+  let ambigPronounCount = 0
+  for (let i = 1; i < paragraphs.length; i++) {
+    const curP = paragraphs[i]
+    if (!/^他(?!们)/u.test(curP)) continue
+    const prevP = paragraphs[i - 1]
+    const prev2P = i >= 2 ? paragraphs[i - 2] : ''
+    const prevEndsWithOther = endsWithOtherActor(prevP)
+    const prevQuoteFromOther = /^“[^”]+”$/u.test(prevP) && endsWithOtherActor(prev2P) && !/^他(?!们)/u.test(prev2P)
+    if (prevEndsWithOther || prevQuoteFromOther) {
+      ambigPronounCount++
+      const item = scoredParagraphs[i]
+      item.risk += 1.35
+      if (!item.hotspot) {
+        item.hotspot = {
+          kind: 'ambiguous-pronoun-switch',
+          severity: 2,
+          paragraphIndex: i,
+          paragraph: curP,
+          reason: '上一段动作或说话主体是另一名角色（如老主任/老头），本段切回视角人物却直接以光杆“他…”起头，造成中文主语指代错乱与机械代词打卡感。',
+          instruction: '将本段段首的光杆“他”明确改回视角人物姓名（换人必点名）；同段后续分句适当保留 1 个自然的“他”或承前省略即可。',
+        }
+      }
+    }
+  }
+
+  let brickStreak = []
+  const flushBricks = () => {
+    if (brickStreak.length >= 3) {
+      for (const bIdx of brickStreak.slice(1)) {
+        const item = scoredParagraphs[bIdx]
+        item.risk += 1.45
+        if (!item.hotspot) {
+          item.hotspot = {
+            kind: 'monotonous-solo-brick',
+            severity: 2,
+            paragraphIndex: bIdx,
+            paragraph: paragraphs[bIdx],
+            reason: `连续 ${brickStreak.length} 段均为 140–190 字等长纯叙事大砖头，缺乏真人独处/悬疑场的长短呼吸与转折留白。`,
+            instruction: '在关灯、敲门试探或画面突变的关键节点用双换行 \\n\\n 拆开为“50–95字日常动作段 + 15–40字利落转折短段”，每段自然保留 1–2 个“他”衔接（勿删光“他”变成无主语说明书，也勿单段连刷五六个“他”），删去“先…再…这才…”报账词与解释句。',
+          }
+        }
+      }
+    }
+    brickStreak = []
+  }
+  paragraphs.forEach((p, idx) => {
+    const item = scoredParagraphs[idx]
+    if (!item.hasQuote && item.paraChars >= 140) {
+      brickStreak.push(idx)
+    } else {
+      flushBricks()
+    }
+  })
+  flushBricks()
+
+  const xianTotal = (source.match(PROCEDURAL_XIAN_RE) || []).length
+  const daoModalTotal = (source.match(MODAL_DAO_RE) || []).length
+  const fakeFillerTotal = (source.match(FAKE_COLLOQUIAL_FILLER_RE) || []).length
+  if (chars >= 1150 && xianTotal >= 8 && per1k(xianTotal) >= 5.5 && (per1k(daoModalTotal) >= 3.5 || per1k(fakeFillerTotal) >= 5.5)) {
+    const stuffedRanked = paragraphs
+      .map((p, idx) => {
+        const hits = (p.match(PROCEDURAL_XIAN_RE) || []).length
+          + (p.match(MODAL_DAO_RE) || []).length
+          + (p.match(FAKE_COLLOQUIAL_FILLER_RE) || []).length
+        return { idx, hits, chars: scoredParagraphs[idx].paraChars }
+      })
+      .filter(x => x.hits >= 3 && x.chars >= 35)
+      .sort((a, b) => b.hits - a.hits)
+    let stuffedTagged = 0
+    for (const cand of stuffedRanked) {
+      const item = scoredParagraphs[cand.idx]
+      item.risk += 1.25
+      if (!item.hotspot && stuffedTagged < 3) {
+        stuffedTagged++
+        item.hotspot = {
+          kind: 'procedural-particle-stuffing',
+          severity: 2,
+          paragraphIndex: cand.idx,
+          paragraph: paragraphs[cand.idx],
+          reason: `全章高频堆砌工序“先”（${xianTotal} 处）、语气“倒”（${daoModalTotal} 处）与“好歹/八成/顺手/干脆/这才”口头禅（${fakeFillerTotal} 处），呈刻意仿人类的“伪口语补丁腔”。`,
+          instruction: '删去本段生硬塞入的“先/倒/八成/好歹/顺手/干脆/这才/压根”，改用干净自然的普通动词加趋向/结果补语平实叙述，不套“先A，再B，这才C”模板。',
+        }
+      }
+    }
+  }
+
   let narrParaCV = 0.5
   let threeSentNarrRatio = 0
   if (narrIndices.length >= 10) {
@@ -795,7 +905,7 @@ export function analyzeProseFingerprints(text = '') {
                 paragraphIndex: cand.idx,
                 paragraph: paragraphs[cand.idx],
                 reason: `所在 ~450 字朱雀检测窗口定语“的”偏密或口语顺承词不足（窗口定语“的” ${winLex.attrDePer1k}‰、顺承词“就/才/又/还/再/先”仅 ${winLex.oralFlowPer1k}‰，定语/顺承比 ${winLex.deToFlowRatio}，绿线须顺承词 >= 32‰ 且比值 <= 0.85）。`,
-                instruction: '削减本段名词前的“X的Y”静态定语修饰，把句子拆成主语直出+按时间先后推进的口语动作与算账链，自然加入“早、刚、先、又、才、就、还、再、倒、干脆、顺手、好歹”串起谓语（台词问答也带上“就/才/还/真/倒”口语词），拉高整个窗口的口语顺承流。',
+                instruction: '削减本段名词前的“X的Y”静态定语修饰，改用简短主语加普通动词与趋向/结果补语顺着往下写，保留日常口语“的/了/着/得/就/还”，不要硬塞“八成/好歹/顺手/先…这才…”口头禅。',
               }
             : lowGlueAndFlow && !formalOrLowVernacular && !pronounDropout
               ? {
