@@ -18,7 +18,8 @@ const INDIRECT_SPEECH_SYNOPSIS_RE = /(?:解释|改口|摇头|点头|回答|开�
 const ESSAY_SYNOPSIS_RE = /如实告诉|打量了对方|告诉对方|一点波澜都没有|生不出怕来|情绪钝一点|受力问题|专门去[^\n，。]{2,10}试了一回|这钱花得实在有点亏|简直是要他的命/gu
 const MOTIVE_TAIL_RE = /[，,](?:免得弄丢了白花|他可没打算再挨一回宰|好往外推高价货|还能省下买[^。！？]{1,8}的钱|觉得这钱花得实在有点亏)[^。！？]*。/gu
 const SPLIT_QUOTE_SANDWICH_RE = /^“[^”]+”[^“”]{1,38}[，,]“[^”]+”$/u
-const HORROR_REVEAL_CLICHE_RE = /那不是[^。！？\n]{1,14}。[\s\S]{0,120}那是一[只个张条团]|爬满了[^\n，。]{0,6}血丝|直直顶在|闷闷地响了|沉甸甸的|一下子就没了声/gu
+const HORROR_REVEAL_CLICHE_RE = /那不是[^。！？\n]{1,14}。[\s\S]{0,120}那是一[只个张条团]|爬满(?:了)?[^\n，。]{0,6}血丝|直直顶在|闷闷地响了|沉甸甸的|一下子就没了声/gu
+const ATMOS_PEDANTIC_CLICHE_RE = /白得(?:有点|有些)?晃眼|照得发白|照得很清楚|晃着一片白光|混进人流(?:里)?不见了|晚风[^。！？]{0,12}吹过来|带着(?:一)?点潮气|留着(?:一)?点[^，。]{0,5}苦味|返潮起泡|并没有像[^。！？]{1,22}反倒像|细缝越拉越宽|发紫的粗血丝|冰凉的(?:铁皮|镜片)|又哑又低的笑声|又低又哑的笑声|贴着门缝(?:钻|压)|镜片这边的|要是有灰，胶带贴上去|他肯定不会这时候|根本看不到[^，。]{1,14}，紧贴在/gu
 const SPATIAL_TOU_RE = /(?:里|外|上|前|后)头/gu
 const DEICTIC_NA_CLF_RE = /那[块张片只盏串粒本根辆股枚盒段条扇间]/gu
 const FORMAL_PSEUDO_VERNACULAR_RE = /随之|终究|整具|全教|蹿出来|迎面照着/gu
@@ -41,13 +42,19 @@ const ORAL_GLUE_HAN_SET = new Set([...'的了着呢吧吗啊呀嘛便就才又�
 const HARD_ACTION_VERB_RE = /拧|摁|扯|拽|抠|撬|拍|砸|撞|撕|绷|捆|缠|勒|刮|咬|嚼|碾|挤|塞|灌|浇|蹿|钻|坠|陷/gu
 const ANATOMY_PART_RE = /指|腕|臂|肩|膝|脚|眼|眉|嘴|喉|颈|皮|肉|骨|筋|胸|背|掌|肘|牙|齿|脑/gu
 const BARE_CLASSIFIER_RE = /(?:出|进|开|下|起|上|着)(?:股|层|条|块|道|阵|截|丝|抹|片|团|副|枚|只|根|口)[\u4e00-\u9fff]/gu
+const ORAL_FLOW_RE = /就|才|又|还|再|先|好歹|干脆|索性|八成|偏偏|只好|顺手|赶紧|省得|免得|一趟|一回|方才|先前|今儿/gu
+const NON_ATTR_DE_RE = /目的|的确|有的|别的|真的|似的/gu
 
 export function computeLexicalNaturalness(text = '') {
   const source = String(text || '')
   const hanChars = source.match(/[\u3400-\u4dbf\u4e00-\u9fff]/gu) || []
   const n = hanChars.length
   if (!n) {
-    return { chars: 0, common100Ratio: 0, oralGlueRatio: 0, hardVerbPer1k: 0, anatomyPer1k: 0, bareClfHits: 0 }
+    return {
+      chars: 0, common100Ratio: 0, oralGlueRatio: 0,
+      oralFlowPer1k: 0, attrDePer1k: 0, deToFlowRatio: 0,
+      hardVerbPer1k: 0, anatomyPer1k: 0, bareClfHits: 0,
+    }
   }
   let c100 = 0
   let glue = 0
@@ -58,10 +65,20 @@ export function computeLexicalNaturalness(text = '') {
   const hardVerbs = (source.match(HARD_ACTION_VERB_RE) || []).length
   const anatomyParts = (source.match(ANATOMY_PART_RE) || []).length
   const bareClfHits = (source.match(BARE_CLASSIFIER_RE) || []).length
+  const flowHits = (source.match(ORAL_FLOW_RE) || []).length
+  const oralFlowPer1k = Number(((flowHits * 1000) / n).toFixed(1))
+  const unquoted = source.replace(/“[^”]*”/gu, '').replace(NON_ATTR_DE_RE, '')
+  const unqHan = (unquoted.match(/[\u3400-\u4dbf\u4e00-\u9fff]/gu) || []).length
+  const attrDeHits = (unquoted.match(/[\u3400-\u4dbf\u4e00-\u9fff]的[\u3400-\u4dbf\u4e00-\u9fff]/gu) || []).length
+  const attrDePer1k = unqHan >= 20 ? Number(((attrDeHits * 1000) / unqHan).toFixed(1)) : 0
+  const deToFlowRatio = Number((attrDePer1k / Math.max(2, oralFlowPer1k)).toFixed(2))
   return {
     chars: n,
     common100Ratio: Number((c100 / n).toFixed(3)),
     oralGlueRatio: Number((glue / n).toFixed(3)),
+    oralFlowPer1k,
+    attrDePer1k,
+    deToFlowRatio,
     hardVerbPer1k: Number(((hardVerbs * 1000) / n).toFixed(1)),
     anatomyPer1k: Number(((anatomyParts * 1000) / n).toFixed(1)),
     bareClfHits,
@@ -100,6 +117,7 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
   const isSplitQuote = SPLIT_QUOTE_SANDWICH_RE.test(trimmedPara)
   const shortStageBeat = !paraQuotes.length && !memePunct && paraChars > 0 && paraChars <= 24
   const horrorRevealHits = (para.match(HORROR_REVEAL_CLICHE_RE) || []).length
+  const atmosPedanticHits = (para.match(ATMOS_PEDANTIC_CLICHE_RE) || []).length
   const touHits = (para.match(SPATIAL_TOU_RE) || []).length
   const naClfHits = (para.match(DEICTIC_NA_CLF_RE) || []).length
   const lex = paraChars >= 45 ? computeLexicalNaturalness(para) : null
@@ -111,11 +129,17 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
   const paraSents = para.split(/[。！？…]+/u).map(s => s.trim()).filter(s => manuscriptCharacterCount(s) >= 2)
   const paraCommasPerSent = paraSents.length ? (para.match(/，/gu)?.length || 0) / paraSents.length : 0
   const paraAvgSent = paraSents.length ? paraSents.reduce((a, s) => a + manuscriptCharacterCount(s), 0) / paraSents.length : 0
-  // Multi-clause synthetic-compound written narration (paraAvgSent >= 27.5, oralGlue < 0.205) pushes Zhuque AIGC to ~0.55-0.58.
+  // Multi-clause synthetic-compound written narration (paraAvgSent >= 27.5, oralGlue < 0.205, oralFlow < 28) pushes Zhuque AIGC to ~0.55-0.58.
   const lowOralGlueNarration = Boolean(
     !paraQuotes.length && lex && paraChars >= 54 && paraAvgSent >= 27.5 && !denseActionCamera
     && lex.oralGlueRatio < 0.205
-    && lex.common100Ratio < 0.445,
+    && lex.common100Ratio < 0.445
+    && lex.oralFlowPer1k < 28,
+  )
+  // Left-branching "Adj/Clause + 的 + Noun" stuffing with low serial-verb oral flow ("就/才/又/还/再/先") pushes Zhuque AIGC to 0.55-0.70.
+  const attrDeHeavyLowFlow = Boolean(
+    !paraQuotes.length && lex && paraChars >= 58 && !denseActionCamera && !lowOralGlueNarration
+    && ((lex.attrDePer1k >= 38 && lex.oralFlowPer1k < 26) || (lex.attrDePer1k >= 44 && lex.deToFlowRatio >= 1.45)),
   )
   const prevHasQuote = index > 0 && /“[^”]+”/u.test(paragraphs[index - 1] || '')
   const nextHasQuote = index + 1 < paragraphs.length && /“[^”]+”/u.test(paragraphs[index + 1] || '')
@@ -142,6 +166,7 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
   if (essaySynopsisHits) risk += essaySynopsisHits * 0.95
   if (motiveTailHits) risk += motiveTailHits * 1.05
   if (horrorRevealHits) risk += horrorRevealHits * 1.15
+  if (atmosPedanticHits) risk += atmosPedanticHits * 1.15
   const hasDeicticStuffing = !paraQuotes.length && (touHits >= 3 || naClfHits >= 3 || (touHits >= 2 && naClfHits >= 2))
   if (hasDeicticStuffing) risk += (Math.max(0, touHits - 1) + Math.max(0, naClfHits - 1)) * 0.65
   if (formalHits) risk += formalHits * 0.9
@@ -157,6 +182,7 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
   if (commaHeavy) risk += 1.4
   if (memePunct) risk += 1.4
   if (lowOralGlueNarration) risk += 1.75
+  if (attrDeHeavyLowFlow) risk += 1.65
   // Natural colloquial discourse markers soften borderline mechanical feel (except when synopsis/motive/stuffing/low-glue flags hit)
   if (
     discourseHits > 0
@@ -166,8 +192,10 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
     && essaySynopsisHits === 0
     && motiveTailHits === 0
     && horrorRevealHits === 0
+    && atmosPedanticHits === 0
     && !hasDeicticStuffing
     && !lowOralGlueNarration
+    && !attrDeHeavyLowFlow
   ) {
     risk = Math.max(0, risk - discourseHits * 0.6)
   }
@@ -254,16 +282,24 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
       reason: '使用了“如实告诉/打量了对方/一点波澜都没有/受力问题/实在有点亏”等作文式概括词，或在动作已显出算计后又补一句解释动机的尾句（E03）。',
       instruction: '删去“免得弄丢白花…/还能省下…/实在有点亏/没打算再挨宰”等心理动机总结句（动作演完即止），把空泛抽象词换成具体物件零件或实在触感，旁白称谓贴合视角人物日常口语（如叫“老头”不用书面“老人/对方”）。',
     }
-  } else if (horrorRevealHits > 0 || hasDeicticStuffing) {
+  } else if (horrorRevealHits > 0 || atmosPedanticHits > 0 || hasDeicticStuffing) {
     hotspot = {
-      kind: horrorRevealHits > 0 ? 'horror-reveal-cliche' : 'deictic-locative-stuffing',
+      kind: horrorRevealHits > 0
+        ? 'horror-reveal-cliche'
+        : atmosPedanticHits > 0
+          ? 'atmospheric-or-pedantic-padding'
+          : 'deictic-locative-stuffing',
       severity: 2,
       paragraphIndex: index,
       paragraph: para,
       reason: horrorRevealHits > 0
         ? '使用了“那不是X……那是一只Y/爬满了暗红的血丝/直直顶在/闷闷地响了/沉甸甸的”等大模型悬疑揭晓套句。'
-        : `单段密集堆砌“里头/外头/前头/后头”（${touHits} 处）或“那块/那片/那只/那串”（${naClfHits} 处），呈刻意仿口语与指示词过密特征。`,
-      instruction: '去掉“那不是…那是一只…/爬满了…血丝/直直顶在/沉甸甸”等悬疑套壳与“一寸/半寸”微距词；把密集的“里头/外头/后头/前头”改回自然简省的“里/外/后/前”，已出场物件直接称呼名称（如“铜扣/钥匙/黑块”），不连用“那块/那片/那只/那串”。',
+        : atmosPedanticHits > 0
+          ? '出现了大模型惯用的景物氛围套写（如“白灯照得发白/晚风带着潮气/混进人流/药苦味/返潮起泡/冰凉的铁皮/又哑又低的笑声/并没有像…反倒像”）或替读者解释生活常识的补白句。'
+          : `单段密集堆砌“里头/外头/前头/后头”（${touHits} 处）或“那块/那片/那只/那串”（${naClfHits} 处），呈刻意仿口语与指示词过密特征。`,
+      instruction: atmosPedanticHits > 0 && horrorRevealHits === 0
+        ? '删去环境光影/晚风潮气/药苦味渲染套话、“并没有像…反倒像…”对比句壳与解释常识的多余句子（如不用解释“有灰胶带会翘”或“根本看不到楼道”），直接用光杆名词加“早、先、又、才、就、还”按动作先后往下推。'
+        : '去掉“那不是…那是一只…/爬满了…血丝/直直顶在/沉甸甸”等悬疑套壳与“一寸/半寸”微距词；把密集的“里头/外头/后头/前头”改回自然简省的“里/外/后/前”，已出场物件直接称呼名称（如“铜扣/钥匙/黑块”），不连用“那块/那片/那只/那串”。',
     }
   } else if (collocationHits > 0 || preColonMetaHits > 0 || formalHits >= 2) {
     hotspot = {
@@ -307,8 +343,17 @@ export function scoreParagraphAiSignals(para = '', index = 0, paragraphs = []) {
       severity: 2,
       paragraphIndex: index,
       paragraph: para,
-      reason: `纯叙事段口语虚词粘合度过低（口语虚词仅 ${(lex.oralGlueRatio * 100).toFixed(0)}%，常用百字 ${(lex.common100Ratio * 100).toFixed(0)}%，朱雀绿线须 >= 27% / >= 49%），堆叠了“擦净/贴实/压紧边沿/折成方块/内侧正下方”类省虚词书面合成词，易将朱雀 AIGC 推过 0.50 临界线。`,
-      instruction: '把省虚词的书面双字合成词拆开为日常口语分析句（如把“擦净防盗门内侧猫眼正下方的灰，把底座贴实，压紧边沿”拆成“先把门里猫眼底下那点灰擦干净了，把底座贴上去，又伸手把四边的胶带都按实了”），自然补足“的、了、着、就、才、又、还、也、都、倒”与人物顺手算账的念头（避免连套“把…给…”），使该段口语虚词升至 28% 以上。',
+      reason: `纯叙事段口语顺承粘合度过低（口语虚词仅 ${(lex.oralGlueRatio * 100).toFixed(0)}%，常用百字 ${(lex.common100Ratio * 100).toFixed(0)}%，顺承词仅 ${lex.oralFlowPer1k}‰），堆叠了“擦净/贴实/压紧边沿/折成方块/内侧正下方”类省虚词书面合成词，易将朱雀 AIGC 推过 0.50 临界线。`,
+      instruction: '把省虚词的书面双字合成词拆开为按时间推进的口语动作链（如把“擦净防盗门内侧猫眼正下方的灰，把底座贴实，压紧边沿”拆成“先把门里猫眼底下那点灰擦干净了，把底座贴上去，这才横一道竖一道拉出胶带，又伸手把四边都按实了”），补足“早、刚、先、又、才、就、还、再、倒”顺承词（不要往名词前堆“X的Y”定语，也避免连套“把…给…”）。',
+    }
+  } else if (attrDeHeavyLowFlow) {
+    hotspot = {
+      kind: 'attributive-de-heavy-low-flow',
+      severity: 2,
+      paragraphIndex: index,
+      paragraph: para,
+      reason: `纯叙事段堆叠过多“X的Y”静态前置定语且缺少口语顺承副词（定语“的”高达 ${lex.attrDePer1k}‰，顺承词“就/才/又/还/再/先”仅 ${lex.oralFlowPer1k}‰，定语/顺承比 ${lex.deToFlowRatio} > 0.90），呈典型大模型左分支修饰翻译腔。`,
+      instruction: '砍掉名词前多余的“X的Y”修饰贴纸，改用光杆名词作主语+按时间先后串起的谓语短句，充足用上“早、刚、先、又、才、就、还、再、倒、干脆、顺手、好歹”（如把“桌边喝空的口服液瓶子还没收，以前买来的塑料粘钩老掉”改为“桌边那支口服液刚喝空还没收，先前买过一回塑料粘钩，贴上没两天就掉了”），使定语“的”降至 22‰ 以下、顺承词升至 35‰ 以上。',
     }
   } else if (memePunct) {
     const mergedPara = index + 1 < paragraphs.length
@@ -585,6 +630,63 @@ export function analyzeProseFingerprints(text = '') {
     }
   }
 
+  // ~420-Han-char window check (matching Zhuque's ~512 Chinese BERT token chunks, AUC = 1.000 across 14 real segments):
+  // Every ~420-char window must sustain spoken serial-verb flow (oralFlowPer1k >= 28) outnumbering unquoted attributive "X的Y" (deToFlowRatio < 1.02, attrDePer1k < 36).
+  const lowFlowWindowParaSet = new Set()
+  let lowFlowWindowCount = 0
+  if (chars >= 900 && paragraphs.length >= 8) {
+    const winGroups = []
+    let curIdxs = []
+    let curHan = 0
+    for (let i = 0; i < paragraphs.length; i++) {
+      curIdxs.push(i)
+      curHan += scoredParagraphs[i].paraChars
+      if (curHan >= 420 && i < paragraphs.length - 1) {
+        winGroups.push(curIdxs)
+        curIdxs = []
+        curHan = 0
+      }
+    }
+    if (curIdxs.length) {
+      if (winGroups.length && curHan < 160) winGroups.at(-1).push(...curIdxs)
+      else winGroups.push(curIdxs)
+    }
+    for (const idxs of winGroups) {
+      const winText = idxs.map(i => paragraphs[i]).join('\n\n')
+      const winLex = computeLexicalNaturalness(winText)
+      const windowFails = (
+        (winLex.oralFlowPer1k < 28.0 && winLex.deToFlowRatio >= 1.02)
+        || (winLex.attrDePer1k >= 36.0 && winLex.deToFlowRatio >= 1.12)
+        || (winLex.oralFlowPer1k < 24.5 && winLex.attrDePer1k >= 11.0)
+      )
+      if (!windowFails) continue
+      lowFlowWindowCount++
+      for (const idx of idxs) lowFlowWindowParaSet.add(idx)
+      const ranked = idxs
+        .map(idx => {
+          const pLex = computeLexicalNaturalness(paragraphs[idx])
+          return { idx, chars: scoredParagraphs[idx].paraChars, score: (pLex.attrDePer1k * 1.15) - pLex.oralFlowPer1k }
+        })
+        .filter(x => x.chars >= 28)
+        .sort((a, b) => b.score - a.score)
+      let winTagged = 0
+      for (const cand of ranked) {
+        const item = scoredParagraphs[cand.idx]
+        if (!item.hotspot && winTagged < 2) {
+          winTagged++
+          item.hotspot = {
+            kind: 'window-attributive-de-imbalance',
+            severity: 2,
+            paragraphIndex: cand.idx,
+            paragraph: paragraphs[cand.idx],
+            reason: `所在 ~450 字朱雀检测窗口定语“的”偏密或口语顺承词不足（窗口定语“的” ${winLex.attrDePer1k}‰、顺承词“就/才/又/还/再/先”仅 ${winLex.oralFlowPer1k}‰，定语/顺承比 ${winLex.deToFlowRatio}，绿线须顺承词 >= 32‰ 且比值 <= 0.85）。`,
+            instruction: '削减本段名词前的“X的Y”静态定语修饰，把句子拆成主语直出+按时间先后推进的口语动作与算账链，自然加入“早、刚、先、又、才、就、还、再、倒、干脆、顺手、好歹”串起谓语（台词问答也带上“就/才/还/真/倒”口语词），拉高整个窗口的口语顺承流。',
+          }
+        }
+      }
+    }
+  }
+
   const hotspots = scoredParagraphs.map(item => item.hotspot).filter(Boolean)
   hotspots.sort((a, b) => b.severity - a.severity || a.paragraphIndex - b.paragraphIndex)
 
@@ -603,6 +705,10 @@ export function analyzeProseFingerprints(text = '') {
       oralGlueRatio: chapterLex.oralGlueRatio,
       narrCommon100Ratio: narrLex.common100Ratio,
       narrOralGlueRatio: narrLex.oralGlueRatio,
+      oralFlowPer1k: chapterLex.oralFlowPer1k,
+      attrDePer1k: chapterLex.attrDePer1k,
+      deToFlowRatio: chapterLex.deToFlowRatio,
+      lowFlowWindowCount,
       hardVerbPer1k: chapterLex.hardVerbPer1k,
       anatomyPer1k: chapterLex.anatomyPer1k,
       indirectSynopsisCount,
@@ -617,6 +723,7 @@ export function analyzeProseFingerprints(text = '') {
       naClfPer1k,
     },
     hotspots: hotspots.slice(0, 14),
+    _lowFlowWindowParaSet: lowFlowWindowParaSet,
     _scoredParagraphs: scoredParagraphs,
     _paragraphs: paragraphs,
   }
@@ -633,8 +740,10 @@ export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_T
   }
 
   const MERGE_TARGET_CHARS = 220
+  const lowFlowSet = report._lowFlowWindowParaSet || new Set()
   const rawSegments = []
   let bucket = []
+  let bucketIdxs = []
   let bucketChars = 0
   let bucketRisk = 0
   let shortLines = 0
@@ -660,9 +769,11 @@ export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_T
     const quoteChars = (textJoined.match(/“[^”]*”/gu) || []).reduce((s, q) => s + q.length, 0)
     const isDialogueHeavy = quoteChars > bucketChars * 0.45
     const commaRatio = periods > 0 ? commas / periods : commas
-    const lowFluencyPenalty = !isDialogueHeavy && bucketChars >= 120 && leCount <= 1 && bucketDiscourse === 0 && commas < periods * 1.1 ? 1.2 : 0
-    // Also penalize comma-spliced action chains (turning periods into commas without oral "了" particles)
-    const actionChainPenalty = !isDialogueHeavy && bucketChars >= 160 && commaRatio > 2.4 && (leCount * 1000 / bucketChars) < 18 ? 1.3 : 0
+    const segLex = bucketChars >= 120 ? computeLexicalNaturalness(textJoined) : null
+    const highOralFlow = Boolean(segLex && segLex.oralFlowPer1k >= 28)
+    const lowFluencyPenalty = !isDialogueHeavy && !highOralFlow && bucketChars >= 120 && leCount <= 1 && bucketDiscourse === 0 && commas < periods * 1.1 ? 1.2 : 0
+    // Also penalize comma-spliced action chains (turning periods into commas without oral "了" or sequential flow particles)
+    const actionChainPenalty = !isDialogueHeavy && !highOralFlow && bucketChars >= 160 && commaRatio > 2.4 && (leCount * 1000 / bucketChars) < 18 ? 1.3 : 0
     const soundSimilePenalty = (bucketSounds >= 2 ? 1.0 : 0) + (bucketSimiles >= 2 ? 0.9 : 0) + (bucketTelegraphic >= 2 && bucketDiscourse === 0 ? 1.2 : 0)
     const waterfallPenalty = (shortLines >= 5 && avgLineChars < 16 && bucketRisk > 0 ? 1.2 : 0) + (memeLines >= 1 && bucketRisk > 0 ? 1.0 : 0)
     const chapSplitRatio = report.metrics?.splitQuoteRatio || 0
@@ -686,19 +797,19 @@ export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_T
       && (bucketTou >= 3 || bucketNaClf >= 3 || (chapSplitRatio >= 0.32 && bucketSplitQuotes >= 2))
     ) ? 1.35 : 0
     let densityPenalty = 0
-    if (bucketChars >= 140) {
-      const segLex = computeLexicalNaturalness(textJoined)
+    if (bucketChars >= 140 && segLex) {
       if (segLex.hardVerbPer1k >= 14) densityPenalty += 1.4
       else if (segLex.hardVerbPer1k >= 9) densityPenalty += 0.8
       if (segLex.anatomyPer1k >= 36) densityPenalty += 1.2
       else if (segLex.anatomyPer1k >= 28) densityPenalty += 0.6
-      if (segLex.common100Ratio < 0.38) densityPenalty += 1.2
+      if (segLex.common100Ratio < 0.38 && !highOralFlow) densityPenalty += 1.2
       else if (segLex.common100Ratio < 0.42 && segLex.hardVerbPer1k >= 8) densityPenalty += 0.8
-      if (segLex.oralGlueRatio < 0.175) densityPenalty += 1.1
+      if (segLex.oralGlueRatio < 0.175 && !highOralFlow) densityPenalty += 1.1
       else if (segLex.oralGlueRatio < 0.21 && (segLex.hardVerbPer1k >= 8 || segLex.anatomyPer1k >= 28)) densityPenalty += 0.8
       if (segLex.bareClfHits >= 2) densityPenalty += 0.8
     }
-    const totalRisk = bucketRisk + waterfallPenalty + lowFluencyPenalty + actionChainPenalty + soundSimilePenalty + densityPenalty + splitSandwichPenalty + bareScriptPenalty + deicticLocativePenalty + choppyStagePenalty
+    const windowFlowPenalty = bucketIdxs.some(idx => lowFlowSet.has(idx)) ? 1.75 : 0
+    const totalRisk = bucketRisk + waterfallPenalty + lowFluencyPenalty + actionChainPenalty + soundSimilePenalty + densityPenalty + splitSandwichPenalty + bareScriptPenalty + deicticLocativePenalty + choppyStagePenalty + windowFlowPenalty
     // Label: 0 = human, 2 = suspected AI, 1 = AI
     const label = totalRisk >= 3.2 ? 1 : totalRisk >= 1.7 ? 2 : 0
     rawSegments.push({
@@ -708,6 +819,7 @@ export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_T
       label,
     })
     bucket = []
+    bucketIdxs = []
     bucketChars = 0
     bucketRisk = 0
     shortLines = 0
@@ -727,6 +839,7 @@ export function estimateHumanAuthorship(text = '', { target = HUMAN_AUTHORSHIP_T
   for (let i = 0; i < paragraphs.length; i++) {
     const item = scored[i] || scoreParagraphAiSignals(paragraphs[i], i, paragraphs)
     bucket.push(paragraphs[i])
+    bucketIdxs.push(i)
     bucketChars += item.paraChars
     bucketRisk += item.risk
     bucketDiscourse += item.discourseHits || 0

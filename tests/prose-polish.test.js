@@ -495,7 +495,7 @@ test('人为创作度评估对齐 GPT 样本（>=80% 通过）与 Gemini 毛坯�
   assert.equal(estimateHumanAuthorship(inlineRaw).passed, false)
 
   const gptUrl = new URL('../exports/凡人修仙-第四章-泉水往哪边走-篇幅与收束优化稿.md', import.meta.url)
-  const refUrl = new URL('../exports/我，拆鬼就变强-第1章-朱雀报告精修对照稿.txt', import.meta.url)
+  const refUrl = new URL('../exports/我，拆鬼就变强-第2章-Gemini同步精修实测稿.txt', import.meta.url)
   const rawUrl = new URL('../exports/我，拆鬼就变强-novel-studio-project.json', import.meta.url)
   if (fs.existsSync(gptUrl) && fs.existsSync(refUrl) && fs.existsSync(rawUrl)) {
     const gptProse = fs.readFileSync(gptUrl, 'utf8').replace(/^#.*\n+/, '')
@@ -830,4 +830,65 @@ test('拦截 100% 无归属裸引号连续刷屏与“把…给…”高频复�
   assert.equal(polished.prosePolish.status, 'applied')
   assert.equal(polished.prosePolish.humanAuthorship.passed, true)
   assert.ok(polished.prosePolish.humanAuthorship.after >= 0.8)
+})
+
+test('拦截 ~420 字朱雀窗口内“X的Y”前置定语过密且口语顺承词不足稿，并强制多场拼接稿首轮执行无 Schema 全章重塑', async () => {
+  const attrDeHeavyDraft = [
+    '诊室窗外的天早就暗下来了，走廊的白灯照进门缝，把诊桌的一角照得发白。二十块钱的复诊挂号单压在老主任手边，林昼穿着临江三中的校服坐在圆凳上，等着翻完桌上的薄病历。',
+    '老主任合上病历：“高三考前压力大，情绪发木提不起劲，这是常见的反应。”',
+    '“不是压力大，我在班里一直倒数第一，平时不为分数发愁。”',
+    '林昼往桌边靠了靠：“前夜两点，我去了西郊废屠宰场，蹲在空车间里拿手机看恐怖片，片里女鬼倒吊在铁钩上，我光算头顶两颗膨胀螺丝的坠劲。”',
+    '老主任把手从鼠标上收回来，盯着病历本第一页十八岁那一栏，拿笔尾在白纸上点了点：“半夜在废屠宰场看血淋淋的片子真不怕？你这情况不像普通的考前情绪问题，得办住院观察几天。”',
+    '老主任点开电脑里的收费表：“普通三人间一天一百二，押金先交两千，三餐和检查费另算。”',
+    '光一天就得一百二，要是再把三顿饭和检查费都加上，住上一周就得花掉小两千块。在废品站拆一台旧空调才挣二十块，拆几十台也凑不齐押金，花这么多钱就为查自己为什么不怕鬼，怎么算都不划算。林昼伸手把挂号单收回来，老主任先打了一张药单，又拿出一张《心理科建议观察单》盖上红章一起推过来，林昼把观察单折好放进校服兜，这才起身出了诊室。',
+    '去一楼药房拿安神口服液花了三十八块五，走廊的灯管有点发暗，长椅上坐着穿旧灰布褂的干瘦老头，打开铁皮箱摸出一块生着暗绿锈的旧铜扣递过来：“这是我自己打的镇煞铜扣，白送你的，夜里听见门外有动静千万别轻易开门。”',
+    '老头背对着他摆了摆手，拎着铁皮箱拐出后门，没走几步就混进人流里不见了。晚风从拐角吹过来，带着点潮气。林昼隔着兜摸了摸发硬的铜扣，走到车棚边推出自己的二手单车，把药袋挂在车把上往老小区骑回去。',
+    '墙上的挂钟指过十一点半，桌边喝空的安神口服液瓶子还没收，嘴里留着点药苦味。玄关的墙皮老是返潮起泡，以前买来的塑料粘钩贴不到两天就往下掉，家里的门钥匙一直没个顺手的地方挂。傍晚白得来的生锈铜扣，背面的平底座焊得挺厚实。',
+    '林昼找出一卷宽透明胶带和旧抹布，擦掉防盗门猫眼底下铁皮上的灰。铁皮上要是有灰，胶带贴上去吃不住钥匙的坠劲，过两天边上得翘起来。旧楼道的声控灯上个月坏了，平时借着楼道窗户漏出来的一点光能看清对面的门框，这会儿全是一整片贴得很近的黑。',
+    '门板响了两下，黑块并没有像松开的胶带一样往下掉，反倒像是两层发暗的厚皮朝上下两边分开。镜片外面根本看不到楼道和对面的门框，紧贴在玻璃上的是一只惨白的大眼球，眼白上全是发紫的粗血丝，中间发灰的瞳仁正好对上镜片这边的林昼，离冰凉的铁皮不过几厘米，门外一阵又哑又低的笑声贴着门缝钻了进来：“嘿嘿……抓到你了……”',
+  ].join('\n\n')
+
+  const fp = analyzeProseFingerprints(attrDeHeavyDraft)
+  const ev = estimateHumanAuthorship(attrDeHeavyDraft, { fingerprintReport: fp })
+  assert.equal(ev.passed, false)
+  assert.ok(fp.metrics.lowFlowWindowCount >= 2, `expected >=2 low-flow windows, got ${fp.metrics.lowFlowWindowCount}`)
+  assert.ok(fp.metrics.deToFlowRatio > 1.02, `expected deToFlowRatio > 1.02, got ${fp.metrics.deToFlowRatio}`)
+  const kinds = new Set(fp.hotspots.map(h => h.kind))
+  assert.ok(kinds.has('atmospheric-or-pedantic-padding'))
+  assert.ok(kinds.has('attributive-de-heavy-low-flow') || kinds.has('window-attributive-de-imbalance'))
+
+  const highFlowLowDePolish = [
+    '诊室窗外天早就黑了，二十块钱挂来的复诊单还压在老主任手边。林昼穿一身校服坐在圆凳上，就等老主任先把病历翻完，好顺便问问住院得花多少钱。',
+    '老主任把病历一合，顺手把笔往桌边一搁：“高三了吧？考前压力一大，人就容易发木，我一天得见好几个。”',
+    '“真不是压力大，我在班里常年倒数第一，从来就没为分数愁过。”',
+    '林昼往桌边凑了凑：“前夜两点我还专门去了一趟西郊废屠宰场，一个人蹲空车间里拿手机看鬼片。”',
+    '“半夜跑那儿看片干嘛？”',
+    '“片里女鬼倒吊在铁钩上，我看了半天也没怕，光顾着算那两颗膨胀螺丝吃不吃得住劲了。”',
+    '老主任把手从鼠标上收了回来，又翻到第一页十八岁那一栏看了会儿，好半天才把本子合上：“你这情况可不像寻常考前紧张，真要查明白还得办住院观察几天。”',
+    '“住院一天得多少钱？”',
+    '老主任点开电脑收费表看了一眼：“普通三人间一天一百二，押金先交两千，三餐和检查费还得另算。”',
+    '光一天就得一百二，要是再把三顿饭和检查费都加上，住上一周就得花掉小两千块。在废品站拆一台旧空调才挣二十块，拆几十台也凑不齐押金，花这么多钱就为查自己为什么不怕鬼，怎么算都不划算。林昼赶紧伸手把挂号单收回来。老主任也没再劝，先打了一张药单，又从抽屉里拿出一张《心理科建议观察单》盖上红章推过来，林昼折好揣进兜里，道了声谢这才起身出了诊室。',
+    '去一楼药房拿安神口服液又花了三十八块五，刚走到后门走廊，长椅上穿旧灰布褂的老头就叫住他，打开铁皮箱摸出一块生锈铜扣递过来：“我自己打的镇煞铜扣，先白送给你，夜里听见门外有动静可千万别轻易开门。”',
+    '老头说完也没等他多问，拎起铁皮箱就拐出后门走远了。林昼隔着兜摸了摸那块铜扣，去车棚把二手单车推出来，顺手把药袋往车把上一挂，一路蹬着车就回了老小区。',
+    '挂钟早走过十一点半了，桌边那支安神口服液刚喝空还没来得及收。先前他在小卖部买过一回塑料粘钩，贴玄关墙上没两天就掉了，家门钥匙一直没地方放，出门老得现找。傍晚老头白送这铜扣虽然生了锈，背面焊那片底座倒还挺平实，拿来贴铁门上挂钥匙倒正好省事。',
+    '林昼先找出一卷宽胶带，拿袖口把猫眼底下那点灰擦干净了，这才把底座贴上去，横两道竖两道拉紧胶带，又拿手往下拽了两下试劲。钥匙挂进铜环一点也没松，他顺手把客厅顶灯一关，想起老头傍晚交待那话，干脆凑到猫眼跟前先往外看了一眼。旧楼道声控灯上个月就坏了，往常借着窗户漏进来那点光好歹还能看清对门台阶，偏偏这会儿镜片外边黑成一团，一点光也没透进来，八成是谁贴小广告把胶带糊歪了。',
+    '他没去拧门锁，先抬起右手在猫眼旁边轻轻敲了两下，想试试能不能把外边胶带震松一点。手都还没收回来，堵在镜片外边那团黑反倒自己动了，贴着玻璃慢吞吞往上下两边掀开了一截。一只白眼球就这么露了出来，上边还带着几道暗红血丝，当中眼珠子往里一缩，隔着镜片正盯着林昼看呢。防盗门还关得好好的，铜扣和钥匙也还在猫眼底下挂着，门外紧跟着就传进来一声低笑：“嘿嘿……抓到你了……”',
+  ].join('\n\n')
+
+  const calls = []
+  const polished = await polishManuscriptToHumanTarget({
+    manuscript: attrDeHeavyDraft,
+    polishConfig: { minimum: 400, maximum: 2400, targetHumanRatio: 0.8, forcePlainTextPass1: true },
+    invokePolish: async (req) => {
+      calls.push(req)
+      return { text: highFlowLowDePolish }
+    },
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].plainTextWholePolish, true)
+  assert.equal(calls[0].schema, undefined)
+  assert.equal(polished.prosePolish.status, 'applied')
+  assert.equal(polished.prosePolish.humanAuthorship.passed, true)
+  assert.equal(polished.prosePolish.fingerprints.after.lowFlowWindowCount, 0)
+  assert.ok(polished.prosePolish.fingerprints.after.deToFlowRatio <= 0.75)
 })
