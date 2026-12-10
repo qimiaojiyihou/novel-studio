@@ -6,7 +6,7 @@ import {
   runEmbeddedModelTask,
   shapeModelResult,
 } from './model-adapter.js'
-import { polishManuscriptToHumanTarget } from './prose-polish.js'
+import { polishManuscriptToHumanTarget, WHOLE_POLISH_SCHEMA } from './prose-polish.js'
 
 function parseLooseJsonObject(raw = '') {
   const text = String(raw || '').trim().replace(/^```(?:json)?\s*|\s*```$/giu, '').trim()
@@ -188,13 +188,13 @@ export function createModelGateway({ getGoRuntime, createTaskAgent, onGoUnavaila
               emit({ type: 'prose_polish_started' })
               const polished = await polishManuscriptToHumanTarget({
                 manuscript: shaped.manuscript,
-                polishConfig: input.prosePolish,
-                invokePolish: async ({ messages, schema }) => {
+                polishConfig: { ...input.prosePolish, signal: controller.signal },
+                invokePolish: async ({ messages, schema, plainTextWholePolish }) => {
                   const reply = await gateway.prompt({
                     agentRunId: randomUUID(),
                     agentStepId: 'prose-polish',
                     messages,
-                    outputSchema: schema,
+                    outputSchema: schema || (plainTextWholePolish ? WHOLE_POLISH_SCHEMA : undefined),
                     signal: AbortSignal.any([controller.signal, AbortSignal.timeout(240000)]),
                     allowExecFallback: false,
                     settings: { ...parameters, agentProvider: agentName, isolatedScene: true, publishOutput: false, authMethod },

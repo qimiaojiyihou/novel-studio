@@ -6,6 +6,15 @@ import {
   scoreParagraphAiSignals,
 } from './manuscript-checks.js'
 
+export const WHOLE_POLISH_SCHEMA = {
+  type: 'object',
+  required: ['polishedManuscript'],
+  properties: {
+    polishedManuscript: { type: 'string', minLength: 1 },
+  },
+  additionalProperties: false,
+}
+
 export const PROSE_CUT_SCHEMA = {
   type: 'object',
   required: ['cuts'],
@@ -83,6 +92,7 @@ export function proseCutMessages({
   maximum = 0,
   targetHumanRatio = HUMAN_AUTHORSHIP_TARGET,
   forcePlainTextPass1 = false,
+  useWholePolishSchema = false,
   fingerprintReport = null,
   authorshipReport = null,
   pass = 1,
@@ -109,8 +119,11 @@ export function proseCutMessages({
   const needWholePolish = shouldUseWholeChapterPolish(authorship, report, pass, { forcePlainTextPass1 })
   const m = report?.metrics || {}
   const lexDiag = typeof m.common100Ratio === 'number'
-    ? `【底层词频与朱雀 ~450 字窗口诊断（16/16 实测绿区甜点带）】当前口语顺承词（就/才/又/还/再/先等）${m.oralFlowPer1k ?? 0}‰（真人绿区 32‰–46‰）、叙事定语“的” ${m.attrDePer1k ?? 0}‰（真人绿区 15‰–25‰，严禁删光日常“的”）、定语/顺承比 ${m.deToFlowRatio ?? 0}（目标 0.40–0.80）、常用百字 ${(m.common100Ratio * 100).toFixed(1)}%（每个 450 字窗口都须 >= 49%！）、书面空间/公文词 ${m.formalWrittenPer1k ?? 0}‰（须 <= 1.5‰！）、第三人称代词“他” ${m.heShePer1k ?? 0}‰（真人绿区 12‰–22‰，独处场严禁写成无“他”说明书！）、超标窗口 ${m.lowFlowWindowCount || 0} 个、独立纯对白占比 ${Math.round((m.pureQuoteRatio || 0) * 100)}%（40%–65%，最长连续裸台词 ${m.maxPureQuoteRun || 0} 行 <= 3 行）。`
+    ? `【底层词频与朱雀 ~450 字窗口诊断（17/17 实测绿区甜点带）】当前口语虚词粘合度 ${((m.oralGlueRatio ?? 0) * 100).toFixed(1)}%（每个 450 字窗口须 >= 26.5%！低于 25% 必判疑似 AI）、口语顺承词（就/才/又/还/再/先等）${m.oralFlowPer1k ?? 0}‰（真人绿区 34‰–46‰！低于 31.5‰ 易全黄）、常用百字 ${(m.common100Ratio * 100).toFixed(1)}%（每个窗口须 >= 49.5%！）、叙事定语“的” ${m.attrDePer1k ?? 0}‰（15‰–25‰，保留日常口语“的”）、书面/生硬词 ${m.formalWrittenPer1k ?? 0}‰（须 <= 1‰）、动作冒号引语 ${m.colonQuotePer1k ?? 0}‰（须 <= 6.5‰，禁“动作填空”刷屏！）、超标窗口 ${m.lowFlowWindowCount || 0} 个。`
     : ''
+  const wholeFormatHint = plainTextWholePolish && !useWholePolishSchema
+    ? '直接输出重塑后的完整小说正文纯文本（不要输出 JSON、代码围栏、章节标题或任何编辑说明）。'
+    : '请在 JSON 对象的 polishedManuscript 字段直接返回整章重塑后的完整正文（只返回单个 JSON 对象，不要附加代码围栏或说明）。'
   const exemplar = [
     '【真人/GPT 原生顺承动作链锚点（学习其自然使用“他”顺承动作、保留日常口语“的”使常用百字 >= 50%、靠动作与算账自然带出 32‰–45‰“就/才/又/还/再/先”、零书面方位词，严禁借用示范人名或物件）】',
     '许照把那两粒白砂从苗脚里捻出来，搁在板上。小豁里的水还在动，往前走了有一尺，轻轻碰了碰第二丛黄苗垂下来的叶尖。他本来已经张了嘴，那个“起”字又咽了回去。\n\n“叔，容我再看一股水。”\n\n周守田稳住杆子。许照把碍事的湿鞋往旁边挪了挪。他还有点舍不得，要是只从板沿上溅过去这么两粒，倒好办，把板侧过来挡一挡，尽够石底下痛痛快快涌一阵了。方才那一声响，听着就比这几日守过的细水有出息。',
@@ -122,15 +135,16 @@ export function proseCutMessages({
       `你是资深的中文小说终审精修编辑。全文初稿已写出，现在在向读者给出内容前同步精修（第 ${pass} 轮），目标是共同提升【小说文学质量】与【腾讯朱雀人工创作特征】（让每一个 ~450 字窗口在朱雀检测均 <0.45 绿标，全章 >= ${targetPct}% 人工特征），严守全部情节因果、伏笔包袱、数字金额、人物鲜活声音及章末收尾落点。`,
       lexDiag,
       needWholePolish
-        ? `【全章真人语感重塑模式（文学质量与朱雀绿标协同提升）】：${plainTextWholePolish ? '直接输出重塑后的完整小说正文纯文本（不要输出 JSON、代码围栏、章节标题或任何编辑说明）。' : '请在 polishedManuscript 字段直接返回整章重塑后的完整正文（此时 cuts 返回 []）。'}优先保留已达标段落的鲜活对白与好细节，重点修整被标出的超标窗口、热点段及跨场衔接瑕疵，使全章文学质感与朱雀绿标同步达标：\n`
-          + '  1) 彻底清除书面空间/公文词，恢复自然的“他”字代词顺承与日常口语“的/得”（每个 450 字窗口常用百字 >= 49%、叙事定语“的” 15‰–25‰、顺承词 32‰–46‰）：① **全面替换书面方位与说明书词汇**：把“外侧/内侧/正下方/右下角/对准位置/轮廓/对视着/临近高考/常规检查/提起了防备/表面早/紧跟着/仍牢牢/稳稳扣在”换成平实白话（“门外/门里/猫眼底下/纸角上/贴上去/粘得挺牢/盯着看/快高考了/普通检查/留了个心眼”），多用动词后“V+得+…”口语补语（印得挺清楚/接得挺实/粘得挺牢/挡得严严实实）；② **独处场恢复自然的“他”字衔接（12‰–22‰）**：主角出场后连续动作正常用“他”顺承，严禁段段直呼全名或写成“钥匙顺手挂上铜环”这类死物自发动作；③ **严禁删光日常口语里的“的”字**（保留“便宜的安神药/白纸上的红章/穿旧灰布褂的老头/白送你的”），只拆多重书面长定语，不硬塞别扭副词（全章“把…给…” <= 3 处）；\n'
-          + '  2) 保住鲜活对手戏，拆短演讲式长台词，按 GPT 黄金比例混排（独立纯对白占 **40%–65%**，**连续裸引号 <= 3 行**，其余 **35%–55%** 用顺手小动作+冒号引出或句尾接`“……”X说。`）：原稿现场直接对白绝不准压成间接转述（若初稿有“解释说自己…/摇头说…/只说不用”等间接转述，必须全部拆回带引号的现场直接对白）；若单段引号台词超过 45 字像背技术说明书，顺着语气拆成两轮一来一回的问答（每轮 6–36 字，让对手插一句短问或反应），保持人物冷幽默与算盘反差；\n'
-          + '  3) 共同提升文学质量——去跨场口头禅复读、修时间错位、护包袱反差、砍章末解释与道具盘点：① **去口头禅克隆**：“怎么算都…”“不划算/划不来”全章最多留 1 处，其余场次换具体的工时或废品折价说法；② **统一时间锚点**：修正相邻问答或跨场的“昨儿夜里/前夜”“白天/傍晚”错位；③ **护住伏笔与反差**：若后场主角临时起意拿某道具当生活用品（如拿铜扣当钥匙钩），前场送道具的人只交待物件与禁忌，删掉前场配角提前点破“拿去贴大门里”的剧透半句及后场“老头也说过让贴门里”的找补句；④ **章末利落收束（E03/E04）**：删掉包袱翻出后的“先前以为是X的判断彻底落了空”式解释句，删掉章末“防盗门仍关着、门栓稳稳扣在槽里、某物仍牢牢粘在铁皮上”静态道具盘点句，只留当下最干净的对峙动作与核心结局事实；\n'
+        ? `【全章真人语感重塑模式（文学质量与朱雀绿标协同提升）】：${wholeFormatHint}优先保留原稿精彩的笑点、呼应章名的冷吐槽、具体手艺细节与人物神韵，重点把干瘪紧绷或低粘合度的超标窗口舒展为松弛饱满的真人白话，使全章每个 ~450 字窗口均稳进朱雀绿区（<0.45）：\n`
+          + '  1) 拉满每个 ~450 字窗口的口语虚词粘合度（>= 27%）、顺承流（34‰–46‰，自然顺气即可，切勿句句硬塞“先/就”堆超过 50‰）与常用百字（>= 50%）：① **舒展省字紧绷句与书面词**：把“独自去/心跳就没加快/底座纹丝不动/缓慢分开/随后/拿取顺手/密密麻麻/外侧/内侧/正下方/右下角/对准位置/轮廓/对视着/临近/常规检查/提起了防备/紧跟着/仍牢牢/稳稳扣在”全部化开为有呼吸感的日常活话（如“一个人去了趟/心跳都没快一下/底座一点也没往下滑/慢吞吞往上下分开/门外/门里/猫眼底下/粘得还挺牢”）；② **充足保留日常口语虚词**（的、了、着、呢、吧、啊、就、才、又、还、也、都、倒、那、这、他、把、在、是、有、去、来），靠人物算账与先后动作自然带出“早、刚、先、又、才、就、还、再、倒、好歹、八成、干脆、顺手”，独处场正常用“他”顺承连续动作（14‰–22‰）；\n'
+          + '  2) 去“动作填空”与电报式快问快答，恢复鲜活松弛的真人对话气口：① 原稿现场直接对白绝不准压成间接转述（若初稿有“解释说自己…/摇头说…/只说不用”等间接转述，必须全部拆回带引号的现场直接对白）；② **砍掉高频“动作+冒号”填空标签且严禁切出单句短过场段**（把无实质信息的“往椅背上一靠：/把钢笔往本上一搁：/在纸上点了两下：”直接删去，使 48%–68% 对白直接独立成行、连续裸引号 <= 3 行；确需保留的动作要么并入邻近 50–110 字叙事段、要么同段接台词，**严禁把“老主任翻开病历瞧了一眼。”“他站起身收起单子。”切成十几字独立单句过场段**！使`：“`降至 <= 6‰）；③ 让台词说完整顺口的日常活话（拒绝十来字干巴巴审讯快问快答，也禁 >62 字背说明书独白；禁止医生一开口四连问报户口，自然融合进一句家常打量）；\n'
+          + '  3) 共同守护文学质量——去跨场口头禅复读、修时间与道具细节、护包袱反差、利落收尾：① “怎么算都…”全章最多 1 处；② 前后时间词一致，传统手工老物件不写“自带发黄背胶”等现代工厂双面胶（只写焊着平底座）；③ 护住前场赠物不剧透后场贴门当挂钩的喜剧反差，保留呼应章名的精炼冷吐槽；④ 章末惊悚或包袱落点即止，禁补“判断彻底落了空”解释句或静态道具盘点；\n'
           + '  4) 清零残余套话 & 100% 事实守恒：清零拟声词（删“啪嗒/咔哒”）及“下一秒/紧接着/推了推老花镜/一下子就停了/敲门声才刚落/指节仍停在半空/爬满血丝/一眨不眨…死死对望/静静地盯着/他在心里想/贴着门缝往屋里钻/那不是胶带…那是一只…/沉甸甸的”；严禁私自给普通物件加【…】括号；100% 保留初稿全部情节事件、场次顺序、人物关系、具体金额/数字、原有《…》专名、受保护原句与章末结局，总字数稳在目标区间。'
-        : '【局部精准精修模式】：仅使用 deaiRewrites 逐段定点修整下方标出的热点段（若热点原段包含双换行 \\n\\n 的相邻段，在 original 中原样带 \\n\\n 一并复制）：① 若热点为 `window-formal-register-or-low-vernacular`、`window-pronoun-dropout-stage-manual`、`window-attributive-de-imbalance` 或 `compressed-written-narration`，把“外侧/内侧/正下方/右下角/对准位置/轮廓/对视着/临近/常规检查/提起了防备/紧跟着/仍牢牢/稳稳扣在”换成平实白话与“V+得+…”补语，恢复自然的“他”字顺承与日常单层“的”（使常用百字 >= 50%、顺承词 33‰–46‰）；② 若热点为 `long-monologue-dialogue`，把 >48 字演讲长台词拆成有来有回的两轮短促问答（可用 \\n\\n 分段，保留全部事实数字）；③ 若热点为 `post-climax-explanation-or-inventory`、`temporal-deixis-mismatch` 或 `repeated-discourse-template`，分别删掉事后解释/静态道具清单句、统一前后时间词、换掉重复的“怎么算都…”口头禅；④ 若热点为套话或对白排版类，按提示精准去套话或补顺手小动作引语。',
+        : '【局部精准精修模式】：仅使用 deaiRewrites 逐段定点修整下方标出的热点段（若热点原段包含双换行 \\n\\n 的相邻段，在 original 中原样带 \\n\\n 一并复制）：① 若热点为 `window-low-oral-glue-flow`、`window-formal-register-or-low-vernacular`、`window-pronoun-dropout-stage-manual`、`window-attributive-de-imbalance` 或 `compressed-written-narration`，把省字紧绷句与书面词（独自/纹丝不动/缓慢分开/随后/外侧/内侧/正下方/对视着等）舒展为带充足口语虚词（的/了/着/呢/吧/啊/就/才/又/还/也/都/倒/他）与“V+得+…”补语的松弛白话，使窗口口语虚词粘合度 >= 27%、常用百字 >= 50%、顺承词 35‰–46‰；② 若热点为 `action-colon-filler-monotony` 或 `bare-script-dialogue-monotony`，删掉“往椅背上一靠：/把钢笔往本上一搁：”填空小动作，把十几字单句过场动作或过密裸引号适度并入有观察细节的叙事句，使纯独立引号稳定在 48%–68%、连续裸引号 <= 3 行；③ 若热点为 `long-monologue-dialogue`，把 >62 字演讲长台词拆成两轮自然问答；④ 若热点为 `post-climax-explanation-or-inventory`、`temporal-deixis-mismatch`、`repeated-discourse-template` 或套话类，按提示精准修净。',
       exemplar,
-      !plainTextWholePolish && 'deaiRewrites 规范：original 必须从正文中逐字原样复制；replacement 给出自然顺气后的段落；严禁改动情节事实、数字金额、否定立场、专有道具名（《…》/【…】）或物品性质；若改写章末最后一段，必须完整保留收尾落点动作与结局事实；keep 列出 1–2 个逐字保留的不可变实体名、普通物件或数字（绝对禁止把待清理的网文熟语如“黑流/最后一丝黑流/黑漆漆”填进 keep！）。',
-      !plainTextWholePolish && 'narrationEdits / dialogueEdits / cuts：分别用于纯删虚饰词、整句删减冗长引号对白、以及有上下文原文依据的重复状态删句。只返回 JSON，不调用工具。',
+      !plainTextWholePolish && !useWholePolishSchema && 'deaiRewrites 规范：original 必须从正文中逐字原样复制；replacement 给出自然顺气后的段落；严禁改动情节事实、数字金额、否定立场、专有道具名（《…》/【…】）或物品性质；若改写章末最后一段，必须完整保留收尾落点动作与结局事实；keep 列出 1–2 个逐字保留的不可变实体名、普通物件或数字（绝对禁止把待清理的网文熟语如“黑流/最后一丝黑流/黑漆漆”填进 keep！）。',
+      !plainTextWholePolish && !useWholePolishSchema && 'narrationEdits / dialogueEdits / cuts：分别用于纯删虚饰词、整句删减冗长引号对白、以及有上下文原文依据的重复状态删句。只返回 JSON，不调用工具。',
+      '【最高执行禁令】：直接输出最终结果，严禁调用任何工具（禁止调用 update_focus、update_steps、read_file、write_file、run_command 或任何工具）！',
     ].filter(Boolean).join('\n') },
     { role: 'user', content: [
       ending && '章末须兑现：' + ending,
@@ -161,14 +175,18 @@ function shouldUseWholeChapterPolish(authorship, report, pass = 1, polishConfig 
   const maxPureQuoteRun = m.maxPureQuoteRun || 0
   const bareScriptMonotony = quoteParas >= 12 && (pureQuoteRatio > 0.76 || maxPureQuoteRun >= 5)
   const lowFlowWindowCount = m.lowFlowWindowCount || 0
+  const lowGlueAndFlow = oralGlue < 0.252 && (m.oralFlowPer1k ?? 40) < 31.5
+  const colonFillerHeavy = (m.colonQuotePer1k ?? 0) >= 10.0
   const forceMultiScenePass1 = Boolean(
     polishConfig?.forcePlainTextPass1
-    && (humanRatio < 0.88 || lowFlowWindowCount >= 1 || (m.deToFlowRatio ?? 0) > 0.82 || (m.oralFlowPer1k ?? 40) < 32),
+    && (humanRatio < 0.88 || lowFlowWindowCount >= 1 || lowGlueAndFlow || colonFillerHeavy || (m.deToFlowRatio ?? 0) > 0.82 || (m.oralFlowPer1k ?? 40) < 32),
   )
   return (
     humanRatio < 0.65
     || forceMultiScenePass1
     || lowFlowWindowCount >= 2
+    || lowGlueAndFlow
+    || colonFillerHeavy
     || oralGlue < 0.215
     || common100 < 0.42
     || indirectCount >= 4
@@ -765,6 +783,9 @@ const EDITORIAL_MUST_FIX_HOTSPOTS = new Set([
   'window-attributive-de-imbalance',
   'window-formal-register-or-low-vernacular',
   'window-pronoun-dropout-stage-manual',
+  'window-low-oral-glue-flow',
+  'action-colon-filler-monotony',
+  'bare-script-dialogue-monotony',
 ])
 
 // Run up to 2 synchronous in-generation polish passes until the output manuscript
@@ -816,23 +837,33 @@ export async function polishManuscriptToHumanTarget({
   let lastSuggestedNarration = []
 
   for (let pass = 1; pass <= maxPasses; pass++) {
-    const usePlainWhole = shouldUseWholeChapterPolish(curAuth, curFp, pass, polishConfig)
+    const wantWholePolish = shouldUseWholeChapterPolish(curAuth, curFp, pass, polishConfig)
       && manuscriptCharacterCount(current) >= 400
+    const useWholeSchema = Boolean(wantWholePolish && polishConfig?.useWholePolishSchema)
+    const usePlainWhole = Boolean(wantWholePolish && !useWholeSchema)
     const messages = proseCutMessages({
       manuscript: current,
       ...polishConfig,
       targetHumanRatio,
+      useWholePolishSchema: useWholeSchema,
       fingerprintReport: curFp,
       authorshipReport: curAuth,
       pass,
       plainTextWholePolish: usePlainWhole,
     })
-    const reply = await invokePolish({
-      messages,
-      schema: usePlainWhole ? undefined : PROSE_CUT_SCHEMA,
-      pass,
-      plainTextWholePolish: usePlainWhole,
-    })
+    let reply
+    try {
+      reply = await invokePolish({
+        messages,
+        schema: useWholeSchema ? WHOLE_POLISH_SCHEMA : (usePlainWhole ? undefined : PROSE_CUT_SCHEMA),
+        pass,
+        plainTextWholePolish: usePlainWhole,
+      })
+    } catch (err) {
+      if (polishConfig?.signal?.aborted) throw err
+      if (wantWholePolish && pass < maxPasses) continue
+      throw err
+    }
     const hasPolishShape = obj => Boolean(obj && typeof obj === 'object' && (
       typeof obj.polishedManuscript === 'string' ||
       ['cuts', 'deaiRewrites', 'dialogueEdits', 'narrationEdits'].some(key => Array.isArray(obj[key]))
@@ -849,6 +880,7 @@ export async function polishManuscriptToHumanTarget({
     }
     const hasFullPolish = typeof proposed?.polishedManuscript === 'string' && proposed.polishedManuscript.trim().length > 0
     if (!hasFullPolish && !['cuts', 'deaiRewrites', 'dialogueEdits', 'narrationEdits'].some(key => Array.isArray(proposed?.[key]))) {
+      if (wantWholePolish && pass < maxPasses) continue
       if (pass === 1) throw new Error('正文精修未返回删减或去AI改写建议')
       break
     }
@@ -871,10 +903,10 @@ export async function polishManuscriptToHumanTarget({
     }
     const stillOver = maximum > 0 && manuscriptCharacterCount(current) > maximum
     const hasMustFixHotspot = curFp.hotspots.some(h => EDITORIAL_MUST_FIX_HOTSPOTS.has(h.kind))
-    // If Pass 1 attempted plain-text whole-chapter polish and verifyFullManuscriptPolish rejected it (!changed),
+    // If Pass 1 attempted whole-chapter polish and verifyFullManuscriptPolish rejected it (!changed),
     // never abort early — fall through to Pass 2 surgical PROSE_CUT_SCHEMA deaiRewrites so hotspots/windows still get repaired!
     if (!changed) {
-      if (usePlainWhole && pass < maxPasses && (!curAuth.passed || curFp.hotspots.length > 0 || stillOver)) {
+      if (wantWholePolish && pass < maxPasses && (!curAuth.passed || curFp.hotspots.length > 0 || stillOver)) {
         continue
       }
       break

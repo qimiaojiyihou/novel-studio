@@ -4,7 +4,7 @@ import { CodexCancelledError } from './codex-agent-gateway.js'
 import { cleanPlanningFieldText } from './generated-text.js'
 import { analyzeProseFingerprints, checkManuscript, estimateHumanAuthorship, HUMAN_AUTHORSHIP_TARGET, manuscriptCharacterCount } from './manuscript-checks.js'
 import { applyTextPatches, assertProtectedText } from './manuscript-patches.js'
-import { polishManuscriptToHumanTarget } from './prose-polish.js'
+import { polishManuscriptToHumanTarget, WHOLE_POLISH_SCHEMA } from './prose-polish.js'
 import { normalizePlanningChapterBundleCandidate, normalizePlanningDocumentBundleCandidate, normalizePlanningEntityBundleCandidate } from './planning-bundle.js'
 import { COLLABORATIVE_WORKFLOW_ID, collaborativeExecution, collaborativeRepairInput, reviewedIssues } from './collaborative-writing.js'
 
@@ -634,13 +634,13 @@ export class AgentRuntime {
     try {
       const polished = await polishManuscriptToHumanTarget({
         manuscript,
-        polishConfig: prepared.prosePolish,
-        invokePolish: async ({ messages, schema, pass }) => {
+        polishConfig: { ...prepared.prosePolish, signal },
+        invokePolish: async ({ messages, schema, pass, plainTextWholePolish }) => {
           const reply = await this.codexGateway.prompt({
             agentRunId: run.id,
             agentStepId: step.id,
             messages,
-            outputSchema: schema,
+            outputSchema: schema || (plainTextWholePolish ? WHOLE_POLISH_SCHEMA : undefined),
             signal: AbortSignal.any([signal, AbortSignal.timeout(240000)]),
             allowExecFallback: false,
             settings: {

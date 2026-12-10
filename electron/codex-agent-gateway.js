@@ -984,7 +984,13 @@ export class CodexAgentGateway {
   async _handlePermissionRequest(params) {
     const agentRunId = this.sessionToRun.get(params.sessionId)
     const session = this.sessions.get(agentRunId)
-    if (!session || session.isolatedScene) return { outcome: { outcome: 'cancelled' } }
+    if (!session) return { outcome: { outcome: 'cancelled' } }
+    if (session.isolatedScene) {
+      const rejectOpt = params.options?.find((item) => item.kind === 'reject_once' || item.kind === 'reject')
+      return rejectOpt
+        ? { outcome: { outcome: 'selected', optionId: rejectOpt.optionId } }
+        : { outcome: { outcome: 'cancelled' } }
+    }
     const kind = classifyTool(params.toolCall)
     try { safeToolLocations(session.mirrorRoot, params.toolCall) } catch (error) {
       this.eventBuffer.push({ agentRunId, agentStepId: session.activeStepId, type: 'permission', summary: '路径越界已拒绝', payload: { kind, error: error.message } })

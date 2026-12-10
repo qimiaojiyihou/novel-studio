@@ -988,3 +988,87 @@ test('联合拦截书面方位/无代词说明书窗口、跨场口头禅克隆�
   assert.equal(fallbackPolished.prosePolish.humanAuthorship.passed, true)
   assert.ok(fallbackPolished.manuscript.includes('《心理科建议观察单》'))
 })
+
+test('ACP 通道首轮整章精修启用 WHOLE_POLISH_SCHEMA 与工具拒绝防中断，异常时自动回退第 2 轮手术精修，并精准拦截 r6 低虚词粘合度与动作冒号填空稿', async () => {
+  const { WHOLE_POLISH_SCHEMA } = await import('../electron/prose-polish.js')
+  const { CodexAgentGateway } = await import('../electron/codex-agent-gateway.js')
+  const fs = await import('node:fs')
+
+  const antigravityCfg = geminiProsePolishConfig({
+    task: 'chapter',
+    provider: 'antigravity',
+    model: 'gemini-4-neon',
+    chapter: { scenePlan: { scenes: [{ id: 'S1' }, { id: 'S2' }] } },
+  })
+  assert.equal(antigravityCfg.useWholePolishSchema, true)
+  assert.equal(antigravityCfg.forcePlainTextPass1, true)
+
+  // 隔离写作会话若底层 CLI 尝试申请工具权限，优先选择 reject_once 拒绝单次工具调用而非 cancelled 中止整轮生成
+  const gw = new CodexAgentGateway({ appPath: process.cwd() })
+  gw.sessions.set('run-iso', { agentRunId: 'run-iso', sessionId: 'sess-iso', isolatedScene: true })
+  gw.sessionToRun.set('sess-iso', 'run-iso')
+  const permReply = await gw._handlePermissionRequest({
+    sessionId: 'sess-iso',
+    options: [
+      { optionId: 'opt-allow', kind: 'allow_once' },
+      { optionId: 'opt-reject', kind: 'reject_once' },
+    ],
+  })
+  assert.deepEqual(permReply, { outcome: { outcome: 'selected', optionId: 'opt-reject' } })
+
+  // r6 形态：0 表面禁用词，但口语虚词粘合度 <25%、顺承词 <31.5‰ 且高频“动作+冒号”填空
+  const r6Snippet = [
+    '林昼把刚花二十块钱挂的复诊单放在诊桌上。这二十块够他在旧货街买两斤废铜线，可放学后天快黑了，他还是先坐公交来了市一院。这毛病拖了半个月，要是查不清，他就干脆问问能不能住院观察。',
+    '心理科老主任扫了眼病历，在纸上点了两下：“临江三中高三的，十八了？快高考了，晚上睡不着？”',
+    '“都睡得着，就是对吓人的东西没反应。”',
+    '他往椅背上一靠：“我成绩稳在倒数，没慌过。前夜两点，我独自去西郊废屠宰场看了两部鬼片。”',
+    '老主任把钢笔往病历本上一搁：“大半夜跑屠宰场看鬼片？心跳就没加快？”',
+    '他摇了摇头，说得挺认真：“我光看吊在水泥梁上的女鬼了。一根细铁丝拴在旧膨胀螺丝上，根本吃不住劲。”',
+    '老主任盯着他看了两秒，又翻回病历第一页：“那你平时就一点不怕的东西？”',
+    '老主任把桌边的单子往他跟前推了推：“普通病房加每天的检查，三百多一天，三餐另算，剩下的自己掏。”',
+    '林昼没再问。三百多一天，三餐还得自己掏，他在废品站拆三天旧家电才挣这点钱，就为查自己怎么不怕鬼，太不划算。再说外面天早黑了，再磨蹭，回旧货街的末班公交也赶不上。他站起身收起《心理科建议观察单》推门走了出去。',
+    '林昼从药房出来，拎着装安神口服液的药袋。两盒药花了三十八块五，加上挂号的二十块，够他在废品站拆两天旧风扇才挣回来。老头脚边放着个掉漆的铁皮工具箱，抬头看了眼林昼的右手腕：“小伙子，等一下。”',
+    '夜里十一点半，林昼刚喝完一支安神口服液，把空玻璃瓶扔进垃圾桶，转到玄关打算锁门睡觉。出租屋门口窄，鞋柜上堆着旧扳手和拆下来的废铜线，一直缺个能挂钥匙的地方。他把校服脱下来搭在椅背上，从兜里摸出了那个生锈的铜扣。',
+    '铜扣背面那层发黄的背胶早放干了，摸上去硬邦邦的，根本粘不住铁皮。去五金店买个挂钩少说也得三五块，他先去抽屉里翻出半卷宽透明胶，又拿干抹布把防盗门里猫眼底下擦干净了，把铜扣平底座贴上去。他伸手往下拉了拉铜扣，底座纹丝不动，拿取顺手。',
+    '旧楼道的声控灯前两天就坏了，这会儿门外黑漆漆的。平时就算灯不亮，借着楼道窗外透进来的一点路灯光，他隔着猫眼好歹也能看见对门的灰门板和楼梯铁栏杆。今晚却不一样，猫眼玻璃外边像是糊了什么东西，近处一大片闷沉沉的黑，把外面的光全挡住了。',
+    '挡着光的黑影先往上下缓慢分开，像是有什么盖在玻璃上的东西掀开了，随后整块猫眼全被一片惨白填满，惨白里缠着密密麻麻暗红的细血筋，正中一颗缩得很小的黑瞳仁转了半圈，刚好定在门外，隔着镜片朝门里盯过来。',
+    '八成是白天贴开锁小广告的，或者楼里调皮小孩恶作剧，拿黑胶带把猫眼粘住了。他没碰门把手，也没去动门锁，只是抬起右手，用指节在猫眼旁的门板上轻敲了两下。林昼站在门里没退，也没去碰门锁，他就这么贴着猫眼，盯着门外那颗惨白充血的眼球。',
+  ].join('\n\n')
+  const r6Fp = analyzeProseFingerprints(r6Snippet)
+  const r6Ev = estimateHumanAuthorship(r6Snippet, { fingerprintReport: r6Fp })
+  assert.equal(r6Ev.passed, false)
+  assert.ok(r6Fp.metrics.lowFlowWindowCount >= 2)
+  assert.ok(r6Fp.hotspots.some(h => h.kind === 'action-colon-filler-monotony'))
+
+  // 即使第 1 轮 WHOLE_POLISH_SCHEMA 调用抛出非用户取消异常，也不静默吞掉退回初稿，自动进入第 2 轮 PROSE_CUT_SCHEMA 修复
+  const calls = []
+  const signal = new AbortController().signal
+  const recovered = await polishManuscriptToHumanTarget({
+    manuscript: r6Snippet,
+    polishConfig: { minimum: 400, maximum: 2400, targetHumanRatio: 0.8, forcePlainTextPass1: true, useWholePolishSchema: true, signal },
+    invokePolish: async (req) => {
+      calls.push({ pass: req.pass, schema: req.schema, sys: req.messages[0].content })
+      if (req.pass === 1) {
+        const err = new Error('ACP tool cancelled')
+        err.name = 'CodexCancelledError'
+        throw err
+      }
+      const refClean = fs.existsSync(new URL('../exports/我，拆鬼就变强-第2章-Gemini同步精修实测稿.txt', import.meta.url))
+        ? fs.readFileSync(new URL('../exports/我，拆鬼就变强-第2章-Gemini同步精修实测稿.txt', import.meta.url), 'utf8').split('\n\n')[0]
+        : '他先把桌上的二十块钱复诊单收了起来，又看了看那张盖好红章的《心理科建议观察单》，这才推门走了出去。'
+      return {
+        structuredOutput: {
+          cuts: [],
+          deaiRewrites: [
+            { original: r6Snippet.split('\n\n')[0], replacement: '林昼刚把花二十块钱挂来的复诊单放在诊桌上，就先算起这二十块够在旧货街买两斤废铜线了。可这毛病拖了半个月还是没好，放学后天快黑了，他还是先坐公交来了市一院，想干脆问问能不能住院观察。', keep: ['二十块', '复诊单'] },
+          ],
+        },
+      }
+    },
+  })
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[0].schema, WHOLE_POLISH_SCHEMA)
+  assert.match(calls[0].sys, /严禁调用任何工具/)
+  assert.ok(calls[1].schema.properties.deaiRewrites)
+  assert.equal(recovered.prosePolish.status, 'applied')
+})
