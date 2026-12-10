@@ -612,29 +612,30 @@ test('拦截把对手戏压成间接引语转述梗概与三句式豆腐块的�
   assert.match(wholeMsgs[0].content, /全章真人语感重塑模式/)
   assert.match(wholeMsgs[0].content, /全部拆回带引号/)
 
-  // 对话鲜活、粘合度合格但局部有 1 处转述梗概 + 1 处套话的中高分稿（0.45 <= humanRatio < 0.80），严禁触发整章抹平，仅走局部 deaiRewrites 且支持单段拆成 <=6 段直接对白
+  // 对话鲜活、粘合度合格且整体已达 65%–79% 的中高分稿，严禁触发整章重糊，仅走局部 deaiRewrites 且支持单段拆成 <=6 段直接对白
   const compressedPara = '老人摇了摇头，说这木牌不要钱，是白送给他的。方明没有马上伸手，文具街套路他见多了。他又问了一遍，是不是真的一分钱都不要，老人只说不用。'
   const clichePara = '下一秒，教室里陷入了死一般的寂静，老教练手里的笔一僵，眼底闪过一丝诧异。'
   const livelyGoodDraft = [
-    '方明把三十块钱的报名单按在桌上，本来还盘算着要是能免费报班观察两天，好歹能省下家里几晚的水电费。',
-    '“刚满十八，念高二，模考压力大吧？”老教练头也没抬。',
-    '“教练，我常年稳在倒数第一，从来没为分数发过愁。”方明把队服袖口往下拉了拉，“我是看血腥和鬼片彻底没反应了。”',
-    '“前夜我去旧游乐场看吊死鬼倒挂那段，光在那儿算顶上两颗膨胀螺丝够不够吃力了。”他顿了顿，“您看我这毛病，能不能免费留校查查？”',
+    '天擦黑的时候教室里的顶灯已经亮了，老教练低头翻了翻桌上那本薄名册，把笔帽往桌角上一扣，顺手把报名单压在了底下。方明坐在桌前的圆凳上，队服袖口洗得有些发白，本来还盘算着要是学校肯免费收他住两天观察一下，好歹能省下家里几晚的水电费。',
+    '“刚满十八，念高二，模考压力大吧？”',
+    '“教练，我常年稳在倒数第一，从来没为分数发过愁，就是看血腥和鬼片彻底没反应了。”',
+    '“前夜我去旧游乐场看吊死鬼倒挂那段，光算顶上两颗膨胀螺丝够不够吃力了。”',
+    '“您看我这毛病，能不能免费留校查查？”',
     '“一天三百，押金三千，三餐另算。”',
-    '方明把刚伸出去的手缩了回来：“那我不占床位了，您给开盒便宜药就行。”',
-    '他在小店付了四十八块七拎着蜂蜜柚子茶往外头走，刚拐进后门走廊，就被长椅上提帆布包的老头叫住了。',
+    '“那我不占床位了，您给开盒便宜药就行。”',
+    '老教练没再劝他，打出一张小票连着盖了蓝章的报名表一块儿递过来。方明把报名表叠好揣进队服内袋，下楼在小店付了四十八块七买好蜂蜜柚子茶，拎着药盒往后门走廊走。走廊里的灯不算亮，刚拐过长椅，他就被脚边放着旧帆布包的老头给叫住了，老头非说他腕子上沾了东西，还从箱里摸出块旧木牌递过来。',
     '“大爷，这木牌你打算卖多少钱啊？”',
     compressedPara,
     clichePara,
-    '夜里十点一刻，方明喝完那盒柚子茶，拿着家门钥匙走到玄关。门边一直缺个挂钥匙的地方，平时随手搁在鞋柜上头，早上出门老要翻半天。他摸出兜里那个生锈木牌比了比，底座挺平，便剪了两截透明胶布贴在储物柜内侧门镜正下方，把那串钥匙挂了上去。',
+    '墙上的挂钟快走到十点一刻了，方明喝完柚子茶拿着家门钥匙走到玄关。门边一直缺个挂钥匙的地方，平时随手搁在鞋柜上，早上出门老要翻半天。他摸出外兜里的生锈木牌比了比，底座挺平，便剪了两截透明胶布贴在储物柜内侧门镜正下方，把家门钥匙挂了上去。',
     '“挂一串钥匙倒还挺稳当的。”',
-    '他回客厅把灯关了，顺手凑近门镜往外头看了一眼。旧楼道里的声控灯早坏了，往常借着楼梯窗户透进来的那点路灯光，好歹能看出对面储物柜和铁扶手的轮廓，可这会儿近处直接被一片黑给挡死了。',
+    '客厅的顶灯一关，屋里就暗了下来，方明顺手凑近门镜往外看了一眼。旧楼道里的声控灯早坏了，往常借着楼梯窗户透进来的路灯光，好歹能看出对面储物柜和水泥扶手的轮廓，可今晚圆镜片直接让外边一团黑给堵死了。',
   ].join('\n\n')
 
   const livelyFp = analyzeProseFingerprints(livelyGoodDraft)
   const livelyEval = estimateHumanAuthorship(livelyGoodDraft, { fingerprintReport: livelyFp })
   assert.ok(livelyFp.metrics.chars >= 450)
-  assert.ok(livelyEval.humanRatio >= 0.42 && livelyEval.humanRatio < 0.8, `expected 0.42..0.79, got ${livelyEval.humanRatio}`)
+  assert.ok(livelyEval.humanRatio >= 0.65 && livelyEval.humanRatio < 0.8, `expected 0.65..0.79, got ${livelyEval.humanRatio}`)
 
   const unpackedDialogue = [
     '老头摆了摆手：“不要钱，白送你的。”',
@@ -665,7 +666,57 @@ test('拦截把对手戏压成间接引语转述梗概与三句式豆腐块的�
   assert.equal(calls[0].plainTextWholePolish, false)
   assert.ok(calls[0].schema)
   assert.ok(surgical.manuscript.includes(unpackedDialogue))
-  assert.ok(surgical.manuscript.includes('“教练，我常年稳在倒数第一，从来没为分数发过愁。”'))
+  assert.ok(surgical.manuscript.includes('“教练，我常年稳在倒数第一，从来没为分数发过愁，就是看血腥和鬼片彻底没反应了。”'))
   assert.equal(surgical.prosePolish.humanAuthorship.passed, true)
   assert.ok(surgical.prosePolish.humanAuthorship.after >= 0.8)
+})
+
+test('拦截夹心动作台词刷屏、单句悬念水段与“-头/那+量词”堆砌稿，且全章精修严格拦截把现场直接对白压成转述梗概的退化稿', () => {
+  const splitAndWaterDraft = [
+    '“小伙子，你先停一下。”老头指了指他的右手，“你右手腕上头，沾着一股挺重的阴气呢。”',
+    '“大爷，您要是卖手串的就找错人了。”他说，“我刚花光了零钱，兜里比脸都干净。”',
+    '“我就前天半夜去了趟旧游乐场，怎么了？”方明问，“那边早拆了一大半，能沾上什么？”',
+    '“多少钱啊？”方明没接，反倒往后退了半步，“先说好，超过五块钱我就不要了。”',
+    '“真一分都不收？”方明盯着他，“您箱子里要是有香火物件，也不用我搭着买？”',
+    '“不用。”老头摆了摆手，“放我这儿也是压箱底的，给你倒正好用得上。”',
+    '方明这才伸手把那块沉甸甸的木牌接了过来。',
+    '老头没接这话，弯腰合上帆布包子站了起来。',
+    '方明转身关掉了客厅的顶灯。',
+    '可门镜里头什么也没照出来。',
+    '他抬起右手，拿指节在门板上轻轻敲了两下。',
+    '门板闷闷地响了两声，门镜里头那片黑忽然动了。',
+    '那不是胶布。那片黑从中间慢慢分开，露出里头一片惨白，上头爬满了暗红的血丝，直直顶在了门镜外头的镜片上。那是一只睁开的眼球，正贴着门板往屋里头看。方明贴在门镜后头，看着门镜底下那块木牌、那串钥匙和门外那只充血眼球，手停在门板前头只差半寸。',
+  ].join('\n\n')
+
+  const fp = analyzeProseFingerprints(splitAndWaterDraft)
+  const ev = estimateHumanAuthorship(splitAndWaterDraft, { fingerprintReport: fp })
+  assert.equal(ev.passed, false)
+  assert.ok(ev.humanRatio < 0.3, `expected <0.30, got ${ev.humanRatio}`)
+  const kinds = new Set(fp.hotspots.map(h => h.kind))
+  assert.ok(kinds.has('split-quote-sandwich-monotony'))
+  assert.ok(kinds.has('one-line-suspense-water-beat'))
+  assert.ok(kinds.has('horror-reveal-cliche'))
+
+  // 企图在整章重塑中删光现场引号对白压成转述梗概时，verifyFullManuscriptPolish 直接拦截拒绝
+  const crushedSynopsis = [
+    '学校走廊里的老头叫住方明，说他手腕上有阴气，还问他是不是去过荒旧游乐场。方明说自己刚花光了零钱买不起法器，如实承认前天夜里去过游乐场。老头拿出木牌递给他，方明问多少钱、超过五块不要，老头说不要钱也不用搭买香火。',
+    '方明接过木牌带回出租屋贴在门后挂好钥匙，关掉客厅顶灯凑到门镜跟前看了一眼，发现镜片外边被一团黑堵严实了。他在门板上轻轻敲了两下，堵在镜片外边的黑块忽然往上下分开，露出一只带暗红血丝的白眼球隔着玻璃正对着他，他站在门内手停在门板前没有往回缩。',
+  ].join('\n\n')
+  assert.equal(applyProseCuts(splitAndWaterDraft, { cuts: [], polishedManuscript: crushedSynopsis }).manuscript, splitAndWaterDraft)
+
+  // 保住现场直接对白、去掉夹心舞台小动作并合并单句悬念水段为松弛整段后，顺利通过全章校验并达到 >= 80% 人为创作度
+  const cleanStandalonePolish = [
+    '“小伙子，你先停一下，你右手腕上沾着一股挺重的阴气呢。”',
+    '“大爷，您要是卖手串的就找错人了，我刚在小店花光了零钱，现在兜里比脸都干净。”',
+    '“我就前天半夜去了趟旧游乐场，怎么了？那边早拆了一大半，能沾上什么东西啊？”',
+    '老头听完弯腰打开脚边的帆布包，摸出一块旧黄木牌递过来。方明往后退了半步没急着接。',
+    '“多少钱啊？先说好，超过五块钱我就不要了。”',
+    '“真一分都不收？您箱子里要是有香火物件，也不用我搭着买？”',
+    '“不用，放我这儿也是压箱底的，给你倒正好用得上。”',
+    '木牌接在手里还挺压手，方明道了谢把它揣进外兜，老头也没多话，弯腰合上帆布包子就往走廊外走了。',
+    '回到家把木牌贴好挂上钥匙，客厅的顶灯一关，屋里也就跟着暗了下来。方明顺手凑到门镜跟前看了一眼，偏偏圆镜片里什么也没照出来，只让外边一团黑给堵严实了。他当是谁恶作剧贴了胶布，抬起右手在门板上轻轻敲了两下，手还没收回来，堵在镜片外边的黑块自己倒往上下分开了，露出一只带暗红血丝的白眼球，隔着玻璃正往屋里看。储物柜还锁得好好的，木牌和钥匙都在门镜底下稳稳挂着，方明站在门内隔着镜片跟门外的眼球对上，敲门的手还停在门板前没有往回缩。',
+  ].join('\n\n')
+  const applied = applyProseCuts(splitAndWaterDraft, { cuts: [], polishedManuscript: cleanStandalonePolish })
+  assert.equal(applied.fullPolishApplied, true)
+  assert.equal(estimateHumanAuthorship(applied.manuscript).passed, true)
 })
