@@ -168,6 +168,26 @@ export function inspectCodexRuntime({ appPath, resourcesPath, managedRoot = '' }
   }
 }
 
+// The component updater replaces the CLI and reuses only the bundled ACP adapter.
+export function inspectCodexUpdateAdapter({ appPath, resourcesPath }) {
+  const candidates = runtimeCandidates({ appPath, resourcesPath })
+  const candidate = candidates.find(item => item.source === 'packaged' && fs.existsSync(item.root))
+    || candidates.find(item => item.source === 'development')
+  if (!candidate) return null
+
+  try {
+    const { adapterPath, adapterPackagePath, manifestPath, source } = candidate
+    if (packageJson(adapterPackagePath)?.version !== ADAPTER_VERSION) return null
+    fs.accessSync(path.join(path.dirname(adapterPackagePath), 'LICENSE'), fs.constants.R_OK)
+    const digest = sha256File(adapterPath)
+    const manifest = packageJson(manifestPath)
+    if (source === 'development' && !fs.existsSync(manifestPath)) return { adapterPath, adapterPackagePath }
+    if (manifest?.target !== `${process.platform}-${process.arch}` || manifest.adapterVersion !== ADAPTER_VERSION
+      || manifest.files?.adapter !== digest) return null
+    return { adapterPath, adapterPackagePath }
+  } catch { return null }
+}
+
 function updateType(update) {
   const type = update?.sessionUpdate || 'status'
   if (type === 'agent_message_chunk') return 'text_delta'

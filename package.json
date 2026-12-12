@@ -143,6 +143,7 @@
         "AppImage"
       ]
     },
+    "afterPack": "scripts/verify-packaged-codex-runtime.cjs",
     "afterSign": "scripts/verify-signed-runtime.cjs"
   }
 }

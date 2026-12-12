@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import * as tar from 'tar'
 import { CODEX_COMPONENT_TARGETS, CodexComponentManager, CodexModelCatalog, codexVersion, newerCodexVersion } from '../electron/codex-component-manager.js'
 import { downloadCodexPackage, extractCodexPackage, officialCodexUrl, prepareCodexComponent } from '../electron/codex-component-download.js'
-import { CodexAgentGateway, inspectCodexRuntime } from '../electron/codex-agent-gateway.js'
+import { CodexAgentGateway, inspectCodexRuntime, inspectCodexUpdateAdapter } from '../electron/codex-agent-gateway.js'
 import { modelDirectory } from '../electron/codex-models.js'
 
 const target = `${process.platform}-${process.arch}`
@@ -65,6 +65,28 @@ test('downloaded components are verified and activated independently, preserving
   assert.equal(activations.length, 1)
   await manager.update({ adapterRoot: {} })
   assert.equal(downloads.length, 1, 'Repeated same-version updates perform no install')
+})
+
+test('component updates use the pinned bundled adapter when the bundled CLI is missing', async t => {
+  const { directory, manager } = setup(t)
+  const resourcesPath = path.join(directory, 'resources')
+  const bundled = path.join(resourcesPath, 'codex-runtime', target)
+  const [name, triple, executable] = CODEX_COMPONENT_TARGETS[target]
+  fixtureRuntime(bundled, '0.159.2')
+  fs.rmSync(path.join(bundled, name, 'vendor', triple, 'bin', executable))
+  const paths = { appPath: directory, resourcesPath }
+  assert.equal(inspectCodexRuntime(paths).available, false)
+
+  const adapterRoot = inspectCodexUpdateAdapter(paths)
+  assert.deepEqual(adapterRoot, {
+    adapterPath: path.join(bundled, 'codex-acp/dist/index.js'),
+    adapterPackagePath: path.join(bundled, 'codex-acp/package.json'),
+  })
+  await manager.update({ adapterRoot })
+  assert.equal(manager.status().activeVersion, '0.160.0')
+
+  put(bundled, 'codex-acp/dist/index.js', 'tampered adapter')
+  assert.equal(inspectCodexUpdateAdapter(paths), null)
 })
 
 test('a busy book task or idle session postpones both update and rollback, then applies at idle', async t => {
