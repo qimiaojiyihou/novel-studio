@@ -180,7 +180,7 @@ import {
   qualityEvidenceExecution,
 } from './creative-quality.js'
 import { AgentRuntime, manuscriptLengthRange } from './agent-runtime.js'
-import { CodexAgentGateway, inspectCodexRuntime } from './codex-agent-gateway.js'
+import { CodexAgentGateway, inspectCodexRuntime, inspectCodexUpdateAdapter } from './codex-agent-gateway.js'
 import { QoderAgentGateway, inspectQoderRuntime } from './qoder-agent-gateway.js'
 import { AntigravityAgentGateway, inspectAntigravityRuntime } from './antigravity-agent-gateway.js'
 import { GrokAgentGateway, inspectGrokRuntime } from './grok-agent-gateway.js'
@@ -1991,9 +1991,9 @@ function registerIpc() {
   ipcMain.handle('codex:components-status', () => codexComponents.status())
   ipcMain.handle('codex:components-check', () => codexComponents.check())
   ipcMain.handle('codex:components-update', () => {
-    const runtime = inspectCodexRuntime({ appPath: path.join(__dirname, '..'), resourcesPath: process.resourcesPath })
-    if (!runtime.available) throw new Error('内置 ACP 适配器校验失败，请修复应用后更新组件')
-    return codexComponents.update({ adapterRoot: runtime.paths })
+    const adapterRoot = inspectCodexUpdateAdapter({ appPath: path.join(__dirname, '..'), resourcesPath: process.resourcesPath })
+    if (!adapterRoot) throw new Error('内置 ACP 适配器校验失败，请修复应用后更新组件')
+    return codexComponents.update({ adapterRoot })
   })
   ipcMain.handle('codex:components-rollback', (_event, payload) => codexComponents.rollback(payload?.useBundled === true))
   ipcMain.handle('codex:settings-save', async (_event, payload) => {
