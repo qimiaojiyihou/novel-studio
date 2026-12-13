@@ -1,6 +1,7 @@
 {
   "name": "novel-studio",
   "version": "0.1.1",
+  "license": "Apache-2.0",
   "description": "A local-first novel creation studio powered by structured AI workflows.",
   "private": true,
   "type": "module",
@@ -73,6 +74,7 @@
       "creative-packs/dist/**/*",
       "skills/**/*",
       "docs/**/*",
+      "LICENSE",
       "THIRD_PARTY_NOTICES.md",
       "research/prompt-eval-cases.json",
       "package.json"
