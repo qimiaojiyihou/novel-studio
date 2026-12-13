@@ -1,21 +1,63 @@
 # Novel Studio
 
+**简体中文** · [English](README.en.md)
+
 [![CI](https://github.com/qimiaojiyihou/novel-studio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/qimiaojiyihou/novel-studio/actions/workflows/ci.yml?query=branch%3Amain)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Novel Studio is a local-first desktop app for long-form fiction. Authors can plan scenes, track continuity, compare drafts and decide which changes enter the manuscript. The app integrates Codex through the Agent Client Protocol (ACP) and exposes local APIs for book-specific assistants and library management.
+Novel Studio 是一款本地优先的长篇小说创作桌面应用。写到第两百章时，你可以查清一封信最早出现在何处、谁读过它、还有哪条伏笔没收。写新章时，把场景计划放在正文旁边，随时对照人物目标和上一场留下的线索。
 
-Novel Studio 是本地优先的长篇小说创作桌面应用。作者可以在同一书库里管理故事设定、场景计划和正文版本，逐章核对人物知情范围、伏笔和前后情节。
+[下载 macOS 版（Apple Silicon）](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/Novel-Studio-0.1.1-macos-arm64.zip) · [发行说明](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.1) · [写作演示](#从章卡到正文) · [从源码运行](#本地开发)
+
+![《潮汐邮局》的正文编辑器，左侧是章节目录，右侧的写作镜头列出本章目标、三场计划和文风要求](.github/assets/writing.png)
+
+## 开始使用
+
+1. **安装应用。** [v0.1.1](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.1) 提供 Apple Silicon 版 macOS 应用包。解压后将 `Novel Studio.app` 拖入“应用程序”。此包采用临时签名，未经 Apple 公证，首次打开时 macOS 可能会拦截。其他平台可[从源码运行](#本地开发)。
+2. **新建作品。** 点击左侧当前作品的书名，选择“＋ 新建作品 · 小说 / 短故事”。选“小说”，填入书名和故事想法。可以直接在“正文”动笔，也可以先打开“章节卡”，写下这一章结束时发生了什么变化。
+3. **按需接入模型。** 手动写作和保存版本无需配置模型。使用 AI 辅助时，可按书选择执行方式，也可在设置中开启单次模型选择。
+
+<details>
+<summary>校验 macOS 下载包</summary>
+
+在下载目录运行以下命令，将输出与同一版本的 [SHA256SUMS.txt](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/SHA256SUMS.txt) 核对。
+
+```bash
+shasum -a 256 Novel-Studio-0.1.1-macos-arm64.zip
+```
+
+</details>
 
 ## 从章卡到正文
 
-1. 建立作品，整理人物关系、世界观和情节弧，给章节和场景写下目标、转折与收束位置。
-2. 选择从规划起稿、基于现稿重写或只修改选区。从规划起稿时，模型读取规划和前文，排除目标章现稿。
-3. 对照候选稿与正式正文的差异，确认后采用。通过版本历史回看旧稿，结合连续性审查核对后续章节。
+> 邮局关门的那天，许澄收到一封明天寄来的信。
 
-书库使用本机 SQLite 保存。调用外部模型或检测服务时，相关文本会发送给所选服务。可按书选择执行方式，也可在设置中开启单次模型选择。
+在演示作品《潮汐邮局》里，许澄得赶在末班渡船开走前查清邮戳的来历。打开**章节卡**看她的目标，切到**场景计划**核对她发现了什么，再回到**正文**。信上盖的是七月五日，她摊开潮汐表，找到今天的日期。
 
-## 集成与扩展
+![约 16 秒的实机演示，在专注写作中查看章节卡和第一场计划，回到正文末尾输入“七月四日。”并点击保存版本](.github/assets/demo.gif)
+
+想试另一种写法时，可以先点**保存版本**，再选择模型要读的材料。
+
+| 想做什么 | 操作方式 |
+| --- | --- |
+| 同一份规划，换一种开场 | **从规划起稿**会带入设定、规划和前文，排除本章现稿。 |
+| 接着眼前这段往下写 | 把光标放在想接续的位置，选择**从光标续写**。 |
+| 保留这版的关键事实，重新安排动作和对白 | **整章重写**会把本章现稿交给模型参考。 |
+| 只调整一段对话 | 选中原文，说明要改的地方，再核对选区修改。 |
+
+生成的正文先进入候选区。对照差异后，由你决定是否采用。需要找回之前保存的稿子时，打开**版本历史**。
+
+## 人物与连续性
+
+许澄认识父亲的笔迹，顾舟知道他最后一次出海的时间。两人从小一起长大，知道的事却不同。在**人物与关系**里查看两人的联系，在**知识与连续性**里记录线索、知情人和伏笔，审稿时就能核对角色何时得知了关键信息。
+
+![《潮汐邮局》五人关系图，许澄与顾舟是发小，与许远山是父女，与陈伯是师徒](.github/assets/graph.png)
+
+截图和动图均来自 Novel Studio v0.1.1 的独立演示书库。《潮汐邮局》为演示用虚构作品。
+
+## 书库与集成
+
+书稿、规划和版本保存在本机 SQLite 书库中。调用外部模型或检测服务时，相关文本会发送给所选服务。发行包不附带本地正文模型。
 
 - [Codex 接入](docs/CODEX_AGENT.md) 介绍 ACP 会话、组件校验、审批和 `codex exec` 回退条件。应用也支持 Antigravity、Claude Code 和 OpenAI 兼容接口等执行方式。
 - [本机接口](docs/external-library-api.md) 说明书籍助手如何访问绑定作品，以及管理工具如何跨书操作。应用运行时，在仓库根目录执行 `node scripts/library-client.mjs catalog` 可查看全库操作清单。
@@ -56,8 +98,6 @@ npm run build
 请在 [Issues](https://github.com/qimiaojiyihou/novel-studio/issues) 附上操作系统、应用版本、复现步骤、预期和实际结果。涉及书稿时请使用虚构的最小示例，提交日志前移除凭据和私人正文。提交 Pull Request 时请说明改动及验证方式，涉及书库迁移或候选稿写入时请覆盖旧数据和失败恢复场景。
 
 ## 许可证 · License
-
-Novel Studio's original code, documentation, tests and creative packs are licensed under the [Apache License 2.0](LICENSE). Third-party material remains subject to its own terms. This license grants no rights to authors’ manuscripts or imported books.
 
 本项目的原创代码、文档、测试、技能和创作包采用 [Apache-2.0](LICENSE)。项目许可证不涵盖用户书稿、导入的参考小说或外部服务提供的内容。
 
