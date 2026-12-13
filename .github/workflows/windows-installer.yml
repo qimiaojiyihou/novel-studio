@@ -1,0 +1,93 @@
+name: Windows installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to package (vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      NOVEL_STUDIO_TARGET: win32-x64
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - name: Validate release tag
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected vX.Y.Z' }
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: services/go/go.mod
+          cache: false
+      - name: Check version and install locked dependencies
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ("v$version" -cne $env:RELEASE_TAG) { throw 'Tag and package.json differ' }
+          "SETUP_NAME=Novel-Studio-$version-windows-x64.exe" >> $env:GITHUB_ENV
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm ci --prefix reader-service --ignore-scripts
+      - name: Build NSIS installer without publishing
+        run: npm run build:app -- --win nsis --x64 --publish never
+      - name: Install silently on the clean runner
+        run: |
+          $setup = @(Get-ChildItem release -File -Filter '*.exe')
+          if ($setup.Count -ne 1) { throw 'Expected one installer' }
+          Rename-Item $setup[0].FullName $env:SETUP_NAME
+          $installer = Get-Item "release/$env:SETUP_NAME"
+          Get-FileHash $installer.FullName -Algorithm SHA256 | Format-List
+          Get-AuthenticodeSignature $installer.FullName | Select-Object Status,StatusMessage
+          $process = Start-Process $installer.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "NSIS exit code $($process.ExitCode)" }
+          $app = @(Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -File -Filter 'Novel Studio.exe')
+          if ($app.Count -ne 1) { throw 'Installed executable not found' }
+          "NOVEL_STUDIO_TEST_APP=$($app[0].FullName)" >> $env:GITHUB_ENV
+      - name: Launch installed app and check editor, isolated library, Go and Codex
+        shell: pwsh
+        run: |
+          @'
+          import assert from 'node:assert/strict'
+          import { mkdtempSync } from 'node:fs'
+          import path from 'node:path'
+          import { _electron } from './reader-service/node_modules/playwright-core/index.mjs'
+          import { assertIsolatedRuntime } from './scripts/smoke-isolation.mjs'
+          import { verifyCodexRuntime } from './scripts/verify-codex-runtime.mjs'
+          const executablePath = process.env.NOVEL_STUDIO_TEST_APP
+          const resources = path.join(path.dirname(executablePath), 'resources')
+          verifyCodexRuntime(path.join(resources, 'codex-runtime', 'win32-x64'), 'win32-x64')
+          const dir = mkdtempSync(path.join(process.env.RUNNER_TEMP, 'novel-smoke-'))
+          const app = await _electron.launch({ executablePath, timeout: 60000,
+            env: { ...process.env, NOVEL_STUDIO_TEST_USER_DATA: dir } })
+          try {
+            const page = await app.firstWindow({ timeout: 60000 })
+            await page.getByRole('tab', { name: '正文', exact: true }).waitFor()
+            await page.waitForFunction(async () => (await window.novelStudio.getRuntimeInfo()).goServiceStatus === 'ready')
+            const info = await page.evaluate(() => window.novelStudio.getRuntimeInfo())
+            assertIsolatedRuntime(info, dir)
+            assert.equal(info.uiEntry, 'built')
+            console.log('Installed app ready:', info.buildId, info.mode)
+          } finally {
+            await app.close()
+          }
+          '@ | node --input-type=module
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-${{ inputs.tag }}
+          path: release/${{ env.SETUP_NAME }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
