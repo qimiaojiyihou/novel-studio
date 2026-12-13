@@ -1,0 +1,82 @@
+name: Publish tested Windows installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (vX.Y.Z)
+        required: true
+        type: string
+      run_id:
+        description: Successful Windows installer workflow run ID
+        required: true
+        type: string
+      sha256:
+        description: SHA-256 of the EXE printed by the installation step
+        required: true
+        type: string
+
+concurrency:
+  group: windows-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      BUILD_RUN: ${{ inputs.run_id }}
+      SHA256: ${{ inputs.sha256 }}
+    steps:
+      # Never check out or execute release code in the publishing job.
+      - name: Verify build provenance and installer digest
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          [[ "$SHA256" =~ ^[a-fA-F0-9]{64}$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" | jq -e '
+            .path == ".github/workflows/windows-installer.yml" and
+            .head_branch == "main" and .event == "workflow_dispatch" and .conclusion == "success"'
+          gh api "repos/$GH_REPO/releases/tags/$TAG" > release.json
+          jq -e '.draft == false and .immutable != true' release.json
+          file="Novel-Studio-${TAG#v}-windows-x64.exe"
+          echo "INSTALLER=$file" >> "$GITHUB_ENV"
+          gh run download "$BUILD_RUN" -n "windows-x64-$TAG" -D build
+          [[ -f "build/$file" && ! -L "build/$file" ]]
+          echo "${SHA256,,}  build/$file" | sha256sum --check
+      - name: Add the installer and extend the release checksums
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" -p SHA256SUMS.txt -D previous
+          jq -er '.assets[] | select(.name == "SHA256SUMS.txt") | .digest' release.json | grep -Fx "sha256:$(sha256sum previous/SHA256SUMS.txt | cut -d' ' -f1)"
+          test -s previous/SHA256SUMS.txt
+          cp previous/SHA256SUMS.txt SHA256SUMS.txt
+          if grep -Fq -- "$INSTALLER" SHA256SUMS.txt; then
+            grep -Fxi "${SHA256,,}  $INSTALLER" SHA256SUMS.txt
+          else
+            if [[ -n "$(tail -c 1 SHA256SUMS.txt)" ]]; then echo >> SHA256SUMS.txt; fi
+            echo "${SHA256,,}  $INSTALLER" >> SHA256SUMS.txt
+          fi
+          if ! jq -e --arg name "$INSTALLER" '.assets[] | select(.name == $name)' release.json >/dev/null; then
+            gh release upload "$TAG" "build/$INSTALLER"
+          fi
+          asset_digest() {
+            gh api "repos/$GH_REPO/releases/tags/$TAG" | jq -er --arg name "$1" '.assets[] | select(.name == $name) | .digest'
+          }
+          test "$(asset_digest "$INSTALLER")" = "sha256:${SHA256,,}"
+          if ! cmp -s previous/SHA256SUMS.txt SHA256SUMS.txt; then
+            if ! gh release upload "$TAG" SHA256SUMS.txt --clobber; then
+              gh release upload "$TAG" previous/SHA256SUMS.txt
+              exit 1
+            fi
+          fi
+          test "$(asset_digest SHA256SUMS.txt)" = "sha256:$(sha256sum SHA256SUMS.txt | cut -d' ' -f1)"
+          cat SHA256SUMS.txt
