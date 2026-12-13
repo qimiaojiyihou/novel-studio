@@ -44,8 +44,6 @@ npm test
 npm run build
 ```
 
-macOS 上，若自动任务清理测试提示“归档目录存在路径重定向”，可运行 `env TMPDIR=/private/tmp npm test`。这样测试会直接使用临时目录的真实路径，避开 `/var` 指向 `/private/var` 的符号链接。
-
 执行 `npm run build:app` 生成当前平台的桌面发行包，产物位于 `release/`。发行包不附带本地正文模型。
 
 ## 参与维护

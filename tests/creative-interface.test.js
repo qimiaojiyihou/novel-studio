@@ -423,7 +423,11 @@ test('loopback transport has separate project capabilities, no browser binding, 
   const freshServer=JSON.parse(fs.readFileSync(server.serverFile,'utf8'))
   const bad=await fetch(`${freshServer.url}/v1/call`,{method:'POST',headers:{origin:'http://localhost','content-type':'application/json'},body:'{}'})
   assert.equal((await bad.json()).ok,false)
-  assert.equal(fs.statSync(binding.clientFile).mode & 0o777,0o600)
+  assert.equal(binding.clientFile, path.join(directory, 'clients', 'http-author.json'))
+  const clientFile = fs.lstatSync(binding.clientFile)
+  assert.ok(clientFile.isFile())
+  // Windows reports the read-only flag through mode, not the file's access control list.
+  if (process.platform !== 'win32') assert.equal(clientFile.mode & 0o777, 0o600)
   assert.equal(f.workspace.loadWorkspaceSnapshot(f.b.project.id).chapters.length,1)
   const client=JSON.parse(fs.readFileSync(binding.clientFile,'utf8'))
   let release

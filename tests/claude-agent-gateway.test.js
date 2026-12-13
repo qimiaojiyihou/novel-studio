@@ -44,8 +44,11 @@ test('Claude CLI discovery respects explicit paths and GUI known install directo
     assert.equal(inspectClaudeRuntime({ configuredPath: f.executablePath, env: {} }).executablePath, f.executablePath)
     assert.equal(inspectClaudeRuntime({ configuredPath: path.join(f.root, 'missing'), env: { PATH: f.root } }).available, false)
     assert.equal(inspectClaudeRuntime({ env: { PATH: f.root, HOME: f.root } }).executablePath, f.executablePath)
-    const bin = path.join(f.root, '.bun/bin'); fs.mkdirSync(bin, { recursive: true }); fs.copyFileSync(f.executablePath, path.join(bin, 'claude'))
-    assert.equal(inspectClaudeRuntime({ env: { PATH: '', HOME: f.root } }).executablePath, path.join(bin, 'claude'))
+    const bin = path.join(f.root, '.bun', 'bin')
+    const installed = path.join(bin, path.basename(f.executablePath))
+    fs.mkdirSync(bin, { recursive: true })
+    fs.copyFileSync(f.executablePath, installed)
+    assert.equal(inspectClaudeRuntime({ env: { PATH: '', HOME: f.root } }).executablePath, installed)
   } finally { f.cleanup() }
 })
 

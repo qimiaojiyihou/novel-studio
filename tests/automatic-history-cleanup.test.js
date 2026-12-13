@@ -12,7 +12,8 @@ import { runAutomaticHistoryCleanup } from '../electron/storage-maintenance-runn
 const OLD = '2026-01-01T00:00:00.000Z'
 const NOW = Date.parse('2026-03-01T00:00:00.000Z')
 function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'novel-history-cleanup-'))
+  // macOS may expose the temporary directory through the /var symlink.
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'novel-history-cleanup-'))
   const databasePath = path.join(root, 'library.sqlite')
   const database = new DatabaseSync(databasePath)
   database.exec(`
