@@ -1,5 +1,8 @@
 # Novel Studio
 
+[![CI](https://github.com/qimiaojiyihou/novel-studio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/qimiaojiyihou/novel-studio/actions/workflows/ci.yml?query=branch%3Amain)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 Novel Studio is a local-first desktop app for long-form fiction. Authors can plan scenes, track continuity, compare drafts and decide which changes enter the manuscript. The app integrates Codex through the Agent Client Protocol (ACP) and exposes local APIs for book-specific assistants and library management.
 
 Novel Studio 是本地优先的长篇小说创作桌面应用。作者可以在同一书库里管理故事设定、场景计划和正文版本，逐章核对人物知情范围、伏笔和前后情节。
