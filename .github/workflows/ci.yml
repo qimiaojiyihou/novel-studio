@@ -6,10 +6,17 @@ on:
 
 jobs:
   verify:
+    name: verify (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04, windows-2025]
+        include:
+          - os: macos-15
+            chrome: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+          - os: ubuntu-24.04
+            chrome: /usr/bin/google-chrome
+          - os: windows-2025
+            chrome: 'C:\Program Files\Google\Chrome\Application\chrome.exe'
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -23,5 +30,15 @@ jobs:
       - run: npm run build:codex
       - run: npm run verify:codex
       - run: npm run check
-      - run: npm test
+      - name: Run all tests with Chrome and require zero skips
+        shell: bash
+        env:
+          READER_CHROMIUM_PATH: ${{ matrix.chrome }}
+          NO_COLOR: '1'
+        run: |
+          npm test | tee test-results.log
+          if ! grep -Eq '^ℹ skipped 0[[:space:]]*$' test-results.log; then
+            echo "::error::Expected the Node.js test summary to report zero skipped tests."
+            exit 1
+          fi
       - run: npm run build

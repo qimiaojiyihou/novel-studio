@@ -44,6 +44,8 @@ npm test
 npm run build
 ```
 
+三个 CI 平台都使用预装的 Chrome 运行阅读器渲染测试，任何测试被跳过都会导致 CI 失败。本地复现时，将 `READER_CHROMIUM_PATH` 设为 Chrome 或 Chromium 可执行文件的完整路径后运行 `npm test`。未设置该变量时，本地会跳过浏览器测试。
+
 执行 `npm run build:app` 生成当前平台的桌面发行包，产物位于 `release/`。发行包不附带本地正文模型。
 
 ## 参与维护
