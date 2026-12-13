@@ -1,0 +1,39 @@
+name: Codex 集成 / Codex integration
+description: 诊断登录、组件、ACP 会话或候选稿异常。Report a Codex integration problem.
+title: "[Codex] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [接入指南](https://github.com/qimiaojiyihou/novel-studio/blob/main/docs/CODEX.md) · [Setup guide](https://github.com/qimiaojiyihou/novel-studio/blob/main/docs/CODEX.en.md) · [私密安全报告 / Private security report](https://github.com/qimiaojiyihou/novel-studio/security/advisories/new)
+        请勿上传 auth.json、API Key、会话记录、任务镜像或书稿。Keep credentials, transcripts, task mirrors and manuscripts private.
+  - type: input
+    id: versions
+    attributes:
+      label: 应用、系统、CLI 和 ACP 版本 / App, OS, CLI and ACP versions
+      description: 从创作 Agent 设置读取当前组件版本。Check the active versions in Agent settings.
+      placeholder: v0.1.1 · Windows 11 x64 · CLI 0.159.2 · ACP 1.6.2
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 出错阶段 / Where did it fail?
+      options:
+        - 登录或模型列表 / Sign-in or model list
+        - 组件更新或回退 / Update or rollback
+        - ACP 连接或会话 / Connection or session
+        - 专属书籍任务 / Book workspace
+        - 起稿、续写或改稿 / Drafting or revision
+        - 候选确认 / Candidate review
+        - 其他 / Other
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤、预期与实际结果 / Steps, expected and actual results
+      description: 请注明是否已收到部分输出，是否使用内置组件，以及测试 ACP 的结果。Mention partial output, bundled or updated CLI, and the ACP test result.
+    validations:
+      required: true

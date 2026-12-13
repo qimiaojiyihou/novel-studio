@@ -1,0 +1,37 @@
+name: 故障报告 / Bug report
+description: 报告可复现的应用故障。Report an app problem.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这里是公开页面。请使用虚构作品，删除私人正文、路径和凭据。[安全问题请私密报告](https://github.com/qimiaojiyihou/novel-studio/security/advisories/new)。
+        This is public. Use fictional examples and remove private text, paths and credentials. [Report security issues privately](https://github.com/qimiaojiyihou/novel-studio/security/advisories/new).
+  - type: input
+    id: environment
+    attributes:
+      label: 版本、安装方式与系统 / Version, installation and OS
+      placeholder: v0.1.1 · GitHub Release · Windows 11 x64
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 最少复现步骤 / Steps to reproduce
+      description: 从空白测试作品开始，写明点击的按钮和复现频率。Start with a test project, list the controls used and note how often it happens.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果 / Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果 / Actual behavior
+      description: 可附脱敏报错或截图。Redacted error messages or screenshots are welcome.
+    validations:
+      required: true

@@ -7,7 +7,7 @@
 
 Novel Studio is a local-first desktop app for writing long-form fiction. Keep the chapter outline beside your manuscript, trace a clue back to an earlier scene, and check which characters know a secret before you write the reveal.
 
-[Download for Apple Silicon Macs](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/Novel-Studio-0.1.1-macos-arm64.zip) · [Release notes](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.1) · [Watch the demo](#from-outline-to-manuscript) · [Run from source](#local-development)
+[Windows x64](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/Novel-Studio-0.1.1-windows-x64.exe) · [macOS Apple Silicon](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/Novel-Studio-0.1.1-macos-arm64.zip) · [Release notes](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.1) · [Watch the demo](#from-outline-to-manuscript) · [Codex guide](docs/CODEX.en.md) · [Run from source](#local-development)
 
 ![The Tide Post Office in Novel Studio, with chapters on the left, the manuscript in the center, and the chapter goal, three scenes and style notes on the right](.github/assets/writing.png)
 
@@ -15,14 +15,24 @@ Novel Studio is a local-first desktop app for writing long-form fiction. Keep th
 
 The desktop interface is in Simplified Chinese. The Chinese labels below match the controls in the app.
 
-1. **Install the app.** [Release v0.1.1](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.1) includes a macOS build for Apple Silicon. Unzip the archive and drag `Novel Studio.app` into Applications. The build is ad hoc signed and has not been notarized by Apple. macOS may block the first launch. On other platforms, [run from source](#local-development).
+1. **Install the app.** Choose a download from [release v0.1.1](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.1). On other platforms, [run from source](#local-development).
+   - **Windows x64** — Verify the download, then run the `.exe` installer. The installer is unsigned, so Windows may display an unknown publisher warning.
+   - **macOS Apple Silicon** — Unzip the archive and drag `Novel Studio.app` into Applications. The build is ad hoc signed and has not been notarized by Apple. macOS may block the first launch.
 2. **Create a book.** Click the current book title in the left sidebar and select “＋ 新建作品 · 小说 / 短故事” (New project). Choose 小说 (Novel), then add a title and premise. Start typing in 正文 (Manuscript), or open 章节卡 (Chapter card) to decide what should change by the end of the chapter.
 3. **Connect a model if you want writing assistance.** You can write and save versions without setting up a model. Choose a provider per book or enable per-request selection in settings.
 
 <details>
-<summary>Verify the macOS download</summary>
+<summary>Verify the Windows or macOS download</summary>
 
-Run this command in the download directory and compare the digest with [SHA256SUMS.txt](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/SHA256SUMS.txt) from the same release.
+Run the command for your platform in the download directory. Compare the digest with [SHA256SUMS.txt](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/SHA256SUMS.txt) from the same release. Stop if the values differ.
+
+**Windows PowerShell**
+
+```powershell
+Get-FileHash .\Novel-Studio-0.1.1-windows-x64.exe -Algorithm SHA256
+```
+
+**macOS**
 
 ```bash
 shasum -a 256 Novel-Studio-0.1.1-macos-arm64.zip
@@ -57,13 +67,17 @@ Xu Cheng recognizes her father's handwriting. Her childhood friend Gu Zhou knows
 
 The screenshots and GIF were captured in Novel Studio v0.1.1 using a separate library with a fictional demo project, *The Tide Post Office*.
 
+## Try a different take with Codex
+
+Choose **Codex · 创作 Agent** in the book settings. Select the passage where Xu Cheng checks the date and ask Codex to have her question Chen first. Compare the candidate with the original, check both dates, then decide whether to accept it. To keep working on the book in the Codex desktop client, open a dedicated task from the book menu.
+
+[Read the Codex guide](docs/CODEX.en.md) · [Sessions, approvals and updates](docs/CODEX_AGENT.md) · [Report a Codex issue](https://github.com/qimiaojiyihou/novel-studio/issues/new?template=02-codex.yml)
+
 ## Storage and integrations
 
 Novel Studio stores manuscripts, plans and versions locally in SQLite. When you use an external model or text detection service, the selected service receives the relevant text. The release does not bundle a local writing model.
 
-The following technical guides are in Chinese.
-
-- [Codex integration](docs/CODEX_AGENT.md) covers Agent Client Protocol (ACP) sessions, component verification, approvals and `codex exec` fallback. Novel Studio also supports Antigravity, Claude Code and OpenAI-compatible APIs.
+- Novel Studio integrates Codex through the Agent Client Protocol (ACP). It also supports Antigravity, Claude Code and OpenAI-compatible APIs. The following technical references are in Chinese.
 - [Local APIs](docs/external-library-api.md) distinguish assistants bound to one book from management tools with library-wide access. With the app running, use `node scripts/library-client.mjs catalog` from the repository root to list library operations.
 - [Creative Packs](docs/CREATIVE_PACK.md) define prompts, structured outputs, workflows and evaluation cases. See the [general long-form pack](creative-packs/general-longform) for a working example.
 
@@ -99,7 +113,7 @@ Run `npm run build:app` to package the desktop app for your current platform. Bu
 
 ## Contributing
 
-When [reporting an issue](https://github.com/qimiaojiyihou/novel-studio/issues), include your operating system, app version, steps to reproduce, and expected and actual behavior. Use a short fictional sample and remove credentials and private manuscripts from logs. In pull requests, describe the change and how you tested it. For library migrations or changes to how candidates are applied, cover existing data and failure recovery.
+Use the [issue forms](https://github.com/qimiaojiyihou/novel-studio/issues/new/choose) for bugs, Codex integration problems and feature requests. See [Contributing](CONTRIBUTING.md#english) for isolated test libraries, checks and pull requests. Report possible manuscript exposure, credential leaks or access-control issues privately through the [security policy](SECURITY.md#english).
 
 ## License
 

@@ -7,20 +7,30 @@
 
 Novel Studio 是一款本地优先的长篇小说创作桌面应用。写到第两百章时，你可以查清一封信最早出现在何处、谁读过它、还有哪条伏笔没收。写新章时，把场景计划放在正文旁边，随时对照人物目标和上一场留下的线索。
 
-[下载 macOS 版（Apple Silicon）](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/Novel-Studio-0.1.1-macos-arm64.zip) · [发行说明](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.1) · [写作演示](#从章卡到正文) · [从源码运行](#本地开发)
+[Windows x64](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/Novel-Studio-0.1.1-windows-x64.exe) · [macOS Apple Silicon](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/Novel-Studio-0.1.1-macos-arm64.zip) · [发行说明](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.1) · [写作演示](#从章卡到正文) · [Codex 专题](docs/CODEX.md) · [从源码运行](#本地开发)
 
 ![《潮汐邮局》的正文编辑器，左侧是章节目录，右侧的写作镜头列出本章目标、三场计划和文风要求](.github/assets/writing.png)
 
 ## 开始使用
 
-1. **安装应用。** [v0.1.1](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.1) 提供 Apple Silicon 版 macOS 应用包。解压后将 `Novel Studio.app` 拖入“应用程序”。此包采用临时签名，未经 Apple 公证，首次打开时 macOS 可能会拦截。其他平台可[从源码运行](#本地开发)。
+1. **安装应用。** 在 [v0.1.1 发行页](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.1) 选择对应的安装包。其他平台可[从源码运行](#本地开发)。
+   - **Windows x64** 下载并核对 `.exe` 后运行安装程序。该版本没有 Windows 代码签名，系统可能提示发布者未知。
+   - **macOS Apple Silicon** 解压 ZIP，将 `Novel Studio.app` 拖入“应用程序”。此包采用临时签名，未经 Apple 公证，首次打开时 macOS 可能会拦截。
 2. **新建作品。** 点击左侧当前作品的书名，选择“＋ 新建作品 · 小说 / 短故事”。选“小说”，填入书名和故事想法。可以直接在“正文”动笔，也可以先打开“章节卡”，写下这一章结束时发生了什么变化。
 3. **按需接入模型。** 手动写作和保存版本无需配置模型。使用 AI 辅助时，可按书选择执行方式，也可在设置中开启单次模型选择。
 
 <details>
-<summary>校验 macOS 下载包</summary>
+<summary>校验 Windows 和 macOS 下载包</summary>
 
-在下载目录运行以下命令，将输出与同一版本的 [SHA256SUMS.txt](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/SHA256SUMS.txt) 核对。
+在下载目录运行对应平台的命令，将 SHA-256 与同一版本的 [SHA256SUMS.txt](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/SHA256SUMS.txt) 核对。摘要不同请停止安装。
+
+**Windows PowerShell**
+
+```powershell
+Get-FileHash .\Novel-Studio-0.1.1-windows-x64.exe -Algorithm SHA256
+```
+
+**macOS**
 
 ```bash
 shasum -a 256 Novel-Studio-0.1.1-macos-arm64.zip
@@ -55,11 +65,17 @@ shasum -a 256 Novel-Studio-0.1.1-macos-arm64.zip
 
 截图和动图均来自 Novel Studio v0.1.1 的独立演示书库。《潮汐邮局》为演示用虚构作品。
 
+## 用 Codex 试写另一个版本
+
+在“本书创作设置”里选择 **Codex · 创作 Agent**。比如，选中许澄核对日期的段落，让她先追问陈伯，再看潮汐表。打开“差异对比”，核对邮戳和当天的日期，最后决定是否接受候选。想在 Codex 客户端里继续处理这本书，可以从作品菜单打开专属任务。
+
+[阅读 Codex 集成专题](docs/CODEX.md) · [会话、审批与组件更新](docs/CODEX_AGENT.md) · [报告集成问题](https://github.com/qimiaojiyihou/novel-studio/issues/new?template=02-codex.yml)
+
 ## 书库与集成
 
 书稿、规划和版本保存在本机 SQLite 书库中。调用外部模型或检测服务时，相关文本会发送给所选服务。发行包不附带本地正文模型。
 
-- [Codex 接入](docs/CODEX_AGENT.md) 介绍 ACP 会话、组件校验、审批和 `codex exec` 回退条件。应用也支持 Antigravity、Claude Code 和 OpenAI 兼容接口等执行方式。
+- 应用通过 Agent Client Protocol（ACP）接入 Codex，也支持 Antigravity、Claude Code 和 OpenAI 兼容接口等执行方式。
 - [本机接口](docs/external-library-api.md) 说明书籍助手如何访问绑定作品，以及管理工具如何跨书操作。应用运行时，在仓库根目录执行 `node scripts/library-client.mjs catalog` 可查看全库操作清单。
 - [Creative Pack](docs/CREATIVE_PACK.md) 定义提示词、结构化输出、工作流和评测用例。通用包源码位于 [creative-packs/general-longform](creative-packs/general-longform)。
 
@@ -95,7 +111,7 @@ npm run build
 
 ## 参与维护
 
-请在 [Issues](https://github.com/qimiaojiyihou/novel-studio/issues) 附上操作系统、应用版本、复现步骤、预期和实际结果。涉及书稿时请使用虚构的最小示例，提交日志前移除凭据和私人正文。提交 Pull Request 时请说明改动及验证方式，涉及书库迁移或候选稿写入时请覆盖旧数据和失败恢复场景。
+请从 [Issue 模板](https://github.com/qimiaojiyihou/novel-studio/issues/new/choose) 选择故障报告、Codex 集成或功能建议。[贡献指南](CONTRIBUTING.md) 介绍如何隔离测试书库、运行测试和提交 Pull Request。涉及书稿泄露、凭据或越权访问时，请按[安全政策](SECURITY.md)私密报告。
 
 ## 许可证 · License
 

@@ -1,0 +1,27 @@
+name: 功能建议 / Feature request
+description: 描述想改进的创作或开发流程。Suggest a workflow improvement.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请使用虚构示例，避免公开私人书稿。Use fictional examples and keep unpublished work private.
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想完成什么，卡在哪里？ / What are you trying to do?
+      description: 描述目前的操作和遇到的困难。Describe the current workflow and where it falls short.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 期望的行为 / Desired behavior
+      description: 举一个能验证改进效果的例子。Give an example that would show the improvement works.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 当前解决方法与取舍 / Workarounds and tradeoffs
