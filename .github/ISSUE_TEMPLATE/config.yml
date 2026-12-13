@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
-  - name: 私密报告安全漏洞 / Report a vulnerability privately
-    url: https://github.com/qimiaojiyihou/novel-studio/security/advisories/new
-    about: 涉及书稿泄露、越权访问或凭据时请使用此入口。Use this for data exposure or access-control issues.
+  - name: 贡献指南 / Contributing
+    url: https://github.com/qimiaojiyihou/novel-studio/blob/main/CONTRIBUTING.md
+    about: 使用独立书库复现问题，运行测试并提交改动。Reproduce issues in an isolated library, run tests and submit changes.
