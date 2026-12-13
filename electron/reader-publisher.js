@@ -4,7 +4,8 @@ import { setImmediate as yieldToUi } from 'node:timers/promises'
 const hash = value => createHash('sha256').update(value).digest('hex')
 const settingsKey = 'reader_publication_settings_v1'
 export function readerOrigin(value, allowLocal = false) {
-  const url = new URL(String(value || ''))
+  if (!String(value || '').trim()) throw new Error('请先设置自己的阅读站 HTTPS 地址')
+  const url = new URL(String(value))
   if (url.username || url.password || url.pathname !== '/' || url.search || url.hash || (url.protocol !== 'https:' && !(allowLocal && url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)))) throw new Error('阅读站地址需要 HTTPS 域名，不含路径或凭据')
   return url.origin
 }
@@ -12,7 +13,7 @@ export function readerOrigin(value, allowLocal = false) {
 export function createReaderPublisher(db, { encrypt, decrypt, allowLocal = false, fetchImpl = fetch, now = () => Date.now() } = {}) {
   let busy = false, stopped = false
   const controllers = new Set(), progress = new Map(), metadataSeen = new Map()
-  const defaults = () => ({ origin: 'https://reader.example.invalid', tokenCipher: '', books: {} })
+  const defaults = () => ({ origin: '', tokenCipher: '', books: {} })
   function config() { const raw = db.prepare('SELECT value FROM app_settings WHERE key=?').get(settingsKey)?.value; return raw ? JSON.parse(raw) : defaults() }
   function persist(value) { db.prepare('INSERT INTO app_settings VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at').run(settingsKey, JSON.stringify(value), new Date().toISOString()) }
   function projects() { return db.prepare("SELECT id,title FROM projects WHERE project_type='user' AND archived_at='' ORDER BY updated_at DESC").all() }

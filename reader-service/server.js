@@ -115,8 +115,9 @@ export async function startReaderServer({ databasePath, adminToken, origin, host
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   process.umask(0o077)
+  if (!process.env.READER_ORIGIN) throw new Error('请设置 READER_ORIGIN 为阅读站的 HTTPS 地址')
   const service = await startReaderServer({ databasePath: path.resolve(process.env.READER_DATA_DIR || './data', 'reader.sqlite'), adminToken: process.env.READER_ADMIN_TOKEN,
-    origin: process.env.READER_ORIGIN || 'https://reader.example.invalid', host: '0.0.0.0', port: Number(process.env.PORT || 3080), allowEmbedding: process.env.READER_ALLOW_EMBEDDING === 'true' })
+    origin: process.env.READER_ORIGIN, host: '0.0.0.0', port: Number(process.env.PORT || 3080), allowEmbedding: process.env.READER_ALLOW_EMBEDDING === 'true' })
   console.log(`Novel Studio 阅读服务已启动，端口 ${service.port}`)
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, async () => { await service.close(); process.exit(0) })
 }

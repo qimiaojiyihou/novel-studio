@@ -7,13 +7,13 @@
 
 Novel Studio 是一款本地优先的长篇小说创作桌面应用。写到第两百章时，你可以查清一封信最早出现在何处、谁读过它、还有哪条伏笔没收。写新章时，把场景计划放在正文旁边，随时对照人物目标和上一场留下的线索。
 
-[Windows x64](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/Novel-Studio-0.1.1-windows-x64.exe) · [macOS Apple Silicon](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/Novel-Studio-0.1.1-macos-arm64.zip) · [发行说明](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.1) · [写作演示](#从章卡到正文) · [Codex 专题](docs/CODEX.md) · [从源码运行](#本地开发)
+[Windows x64](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.2/Novel-Studio-0.1.2-windows-x64.exe) · [macOS Apple Silicon](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.2/Novel-Studio-0.1.2-macos-arm64.zip) · [发行说明](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.2) · [写作演示](#从章卡到正文) · [Codex 专题](docs/CODEX.md) · [从源码运行](#本地开发)
 
 ![《潮汐邮局》的正文编辑器，左侧是章节目录，右侧的写作镜头列出本章目标、三场计划和文风要求](.github/assets/writing.png)
 
 ## 开始使用
 
-1. **安装应用。** 在 [v0.1.1 发行页](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.1) 选择对应的安装包。其他平台可[从源码运行](#本地开发)。
+1. **安装应用。** 在 [v0.1.2 发行页](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.2) 选择对应的安装包。其他平台可[从源码运行](#本地开发)。
    - **Windows x64** 下载并核对 `.exe` 后运行安装程序。该版本没有 Windows 代码签名，系统可能提示发布者未知。
    - **macOS Apple Silicon** 解压 ZIP，将 `Novel Studio.app` 拖入“应用程序”。此包采用临时签名，未经 Apple 公证，首次打开时 macOS 可能会拦截。
 2. **新建作品。** 点击左侧当前作品的书名，选择“＋ 新建作品 · 小说 / 短故事”。选“小说”，填入书名和故事想法。可以直接在“正文”动笔，也可以先打开“章节卡”，写下这一章结束时发生了什么变化。
@@ -22,18 +22,18 @@ Novel Studio 是一款本地优先的长篇小说创作桌面应用。写到第�
 <details>
 <summary>校验 Windows 和 macOS 下载包</summary>
 
-在下载目录运行对应平台的命令，将 SHA-256 与同一版本的 [SHA256SUMS.txt](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/SHA256SUMS.txt) 核对。摘要不同请停止安装。
+在下载目录运行对应平台的命令，将 SHA-256 与同一版本的 [SHA256SUMS.txt](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.2/SHA256SUMS.txt) 核对。摘要不同请停止安装。
 
 **Windows PowerShell**
 
 ```powershell
-Get-FileHash .\Novel-Studio-0.1.1-windows-x64.exe -Algorithm SHA256
+Get-FileHash .\Novel-Studio-0.1.2-windows-x64.exe -Algorithm SHA256
 ```
 
 **macOS**
 
 ```bash
-shasum -a 256 Novel-Studio-0.1.1-macos-arm64.zip
+shasum -a 256 Novel-Studio-0.1.2-macos-arm64.zip
 ```
 
 </details>

@@ -165,7 +165,10 @@ test('desktop publisher binds one book, incrementally syncs drafts, blocks stale
     return response
   } })
   try {
+    assert.equal(publisher.status().origin, '')
+    assert.throws(() => publisher.save({ origin:'', token }), /HTTPS/)
     publisher.save({ origin:remote.origin, token })
+    assert.equal(publisher.status().origin, remote.origin)
     assert.equal(JSON.stringify(publisher.status()).includes(token), false)
     publisher.saveBook({ projectId:a.project.id, scope:'all', description:'公开简介', auto:false })
     await publisher.publish(a.project.id)

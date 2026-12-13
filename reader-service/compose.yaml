@@ -10,7 +10,7 @@ services:
     ports:
       - "127.0.0.1:3080:3080"
     environment:
-      READER_ORIGIN: https://reader.example.invalid
+      READER_ORIGIN: ${READER_ORIGIN:?请设置阅读站的 HTTPS 地址}
       READER_ALLOW_EMBEDDING: "true"
       READER_ADMIN_TOKEN: ${READER_ADMIN_TOKEN:?请先设置随机发布凭据}
       READER_DATA_DIR: /app/data

@@ -77,3 +77,9 @@ go -C services/go test ./...
 维护者在 `main` 手动运行 [Windows installer](.github/workflows/windows-installer.yml)，传入与 `package.json` 版本一致的发行标签。核对检出的提交、静默安装和启动结果。对已有 `SHA256SUMS.txt` 的可更新 Release，运行 [Publish tested Windows installer](.github/workflows/publish-windows.yml)，填入相同标签、构建运行 ID 和安装步骤输出的 **EXE** 的 SHA-256。Actions 压缩包另有摘要。发布后核对附件并更新发行说明。
 
 Maintainers can dispatch **Windows installer** on `main` with a release tag matching the package version. Check the resolved commit, installation and startup results. For an existing mutable release with `SHA256SUMS.txt`, dispatch **Publish tested Windows installer** with the same tag, build run ID and the **EXE** SHA-256 from the installation step. The artifact ZIP has a separate digest. Verify the assets and update the release notes.
+
+## Privacy before publishing
+
+Use a GitHub noreply address for commits. Keep manuscripts, database copies, credentials, local deployment notes and test recordings outside the checkout. Use fictional data for tests and screenshots. Only the two public reader fixtures in `exports/` are tracked. Run `node scripts/check-privacy.mjs` and `gitleaks git --redact=100 --log-opts="--all --full-history -m" .` before publishing.
+
+The optional reading service requires your own `READER_ORIGIN` (an HTTPS origin without a path) and a random `READER_ADMIN_TOKEN`. Enter the same address and token in the desktop reading settings. Keep both in local configuration.

@@ -1,12 +1,12 @@
 <template>
   <section class="settings-block reader-settings" aria-label="手机与云端阅读">
-    <div class="settings-block-heading"><div><span class="settings-kicker">READING & PUBLICATION</span><h3>手机与云端阅读</h3></div><a :href="status?.origin || 'https://reader.example.invalid'" target="_blank" rel="noopener noreferrer">打开阅读站 ↗</a></div>
+    <div class="settings-block-heading"><div><span class="settings-kicker">READING & PUBLICATION</span><h3>手机与云端阅读</h3></div><a v-if="status?.origin" :href="status.origin" target="_blank" rel="noopener noreferrer">打开阅读站 ↗</a></div>
     <p>在手机浏览器分页阅读，电脑关闭后仍可访问最后发布版本。只上传指定书籍的正文和公开简介；设定与创作记录留在本机。</p>
     <div class="reader-settings-grid">
       <label>阅读站地址<input v-model.trim="connection.origin" placeholder="https://reader.example.invalid" /></label>
       <label>发布凭据<input v-model="connection.token" type="password" autocomplete="new-password" :placeholder="status?.configured ? '已加密保存，留空保持原凭据' : '服务器配置的 64 位随机凭据'" /></label>
     </div>
-    <div class="codex-actions"><button class="outline-button" :disabled="busy" @click="act(saveConnection)">保存连接</button><button class="test-button" :disabled="busy || !status?.configured" @click="act(refreshRemote)">检查阅读站</button><button class="outline-button" :disabled="busy" @click="copyLink">复制阅读链接</button></div>
+    <div class="codex-actions"><button class="outline-button" :disabled="busy" @click="act(saveConnection)">保存连接</button><button class="test-button" :disabled="busy || !status?.configured" @click="act(refreshRemote)">检查阅读站</button><button class="outline-button" :disabled="busy || !status?.origin" @click="copyLink">复制阅读链接</button></div>
     <p v-if="message" role="status" aria-live="polite">{{ message }}</p>
     <div v-if="status?.configured" class="reader-setting-subsection">
       <div class="settings-block-heading">
@@ -56,7 +56,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { appService } from '../services/app-service.js'
 const status = ref(null), remote = ref(null), busy = ref(false), message = ref(''), selectedId = ref(''), requireLogin = ref(true)
 const publishedBooks = ref(null), checkingPublications = ref(false), publicationError = ref('')
-const connection = reactive({ origin: 'https://reader.example.invalid', token: '' }), book = reactive({ scope:'completed', description:'', auto:false })
+const connection = reactive({ origin: '', token: '' }), book = reactive({ scope:'completed', description:'', auto:false })
 const account = ref({ username:'', password:'', disabled:false })
 const selectedBook = computed(() => status.value?.projects.find(p => p.id === selectedId.value))
 let timer, polling = false, publicationRequest = 0

@@ -7,7 +7,7 @@
 
 Novel Studio is a local-first desktop app for writing long-form fiction. Keep the chapter outline beside your manuscript, trace a clue back to an earlier scene, and check which characters know a secret before you write the reveal.
 
-[Windows x64](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/Novel-Studio-0.1.1-windows-x64.exe) · [macOS Apple Silicon](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/Novel-Studio-0.1.1-macos-arm64.zip) · [Release notes](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.1) · [Watch the demo](#from-outline-to-manuscript) · [Codex guide](docs/CODEX.en.md) · [Run from source](#local-development)
+[Windows x64](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.2/Novel-Studio-0.1.2-windows-x64.exe) · [macOS Apple Silicon](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.2/Novel-Studio-0.1.2-macos-arm64.zip) · [Release notes](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.2) · [Watch the demo](#from-outline-to-manuscript) · [Codex guide](docs/CODEX.en.md) · [Run from source](#local-development)
 
 ![The Tide Post Office in Novel Studio, with chapters on the left, the manuscript in the center, and the chapter goal, three scenes and style notes on the right](.github/assets/writing.png)
 
@@ -15,7 +15,7 @@ Novel Studio is a local-first desktop app for writing long-form fiction. Keep th
 
 The desktop interface is in Simplified Chinese. The Chinese labels below match the controls in the app.
 
-1. **Install the app.** Choose a download from [release v0.1.1](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.1). On other platforms, [run from source](#local-development).
+1. **Install the app.** Choose a download from [release v0.1.2](https://github.com/qimiaojiyihou/novel-studio/releases/tag/v0.1.2). On other platforms, [run from source](#local-development).
    - **Windows x64** — Verify the download, then run the `.exe` installer. The installer is unsigned, so Windows may display an unknown publisher warning.
    - **macOS Apple Silicon** — Unzip the archive and drag `Novel Studio.app` into Applications. The build is ad hoc signed and has not been notarized by Apple. macOS may block the first launch.
 2. **Create a book.** Click the current book title in the left sidebar and select “＋ 新建作品 · 小说 / 短故事” (New project). Choose 小说 (Novel), then add a title and premise. Start typing in 正文 (Manuscript), or open 章节卡 (Chapter card) to decide what should change by the end of the chapter.
@@ -24,18 +24,18 @@ The desktop interface is in Simplified Chinese. The Chinese labels below match t
 <details>
 <summary>Verify the Windows or macOS download</summary>
 
-Run the command for your platform in the download directory. Compare the digest with [SHA256SUMS.txt](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.1/SHA256SUMS.txt) from the same release. Stop if the values differ.
+Run the command for your platform in the download directory. Compare the digest with [SHA256SUMS.txt](https://github.com/qimiaojiyihou/novel-studio/releases/download/v0.1.2/SHA256SUMS.txt) from the same release. Stop if the values differ.
 
 **Windows PowerShell**
 
 ```powershell
-Get-FileHash .\Novel-Studio-0.1.1-windows-x64.exe -Algorithm SHA256
+Get-FileHash .\Novel-Studio-0.1.2-windows-x64.exe -Algorithm SHA256
 ```
 
 **macOS**
 
 ```bash
-shasum -a 256 Novel-Studio-0.1.1-macos-arm64.zip
+shasum -a 256 Novel-Studio-0.1.2-macos-arm64.zip
 ```
 
 </details>
