@@ -109,6 +109,8 @@ npm run build
 
 执行 `npm run build:app` 生成当前平台的桌面发行包，产物位于 `release/`。发行包不附带本地正文模型。
 
+打包成功后，默认输出目录及其提交哈希、`build-*` 子目录按平台、架构和格式保留最新安装包。仅清理此前构建登记过且校验值未变的旧包和对应的 blockmap。生成 macOS ZIP 或 DMG 后会移除本次打包的临时应用。需要直接运行应用时可用 `npm run build:app -- --dir`。设置 `NOVEL_STUDIO_KEEP_BUILD=1` 可跳过本次清理。`release/v*/` 中的正式发布包和 `release/rollback/` 中的回滚备份独立保留。
+
 ## 参与维护
 
 请从 [Issue 模板](https://github.com/qimiaojiyihou/novel-studio/issues/new/choose) 选择故障报告、Codex 集成或功能建议。[贡献指南](CONTRIBUTING.md) 介绍如何隔离测试书库、运行测试和提交 Pull Request。涉及书稿泄露、凭据或越权访问时，请按[安全政策](SECURITY.md)私密报告。

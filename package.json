@@ -145,6 +145,7 @@
       ]
     },
     "afterPack": "scripts/verify-packaged-codex-runtime.cjs",
-    "afterSign": "scripts/verify-signed-runtime.cjs"
+    "afterSign": "scripts/verify-signed-runtime.cjs",
+    "afterAllArtifactBuild": "scripts/retain-builds.cjs"
   }
 }

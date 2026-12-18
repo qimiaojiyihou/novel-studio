@@ -111,6 +111,8 @@ CI uses Chrome for the reader rendering test on macOS, Ubuntu and Windows. A ski
 
 Run `npm run build:app` to package the desktop app for your current platform. Build artifacts appear in `release/`.
 
+Successful builds keep the latest installer for each platform, architecture and format in the default output directory and its commit-hash or `build-*` subdirectories. Cleanup only removes previously tracked installers and blockmaps with unchanged checksums. After a macOS ZIP or DMG build, it also removes the temporary app bundle. Use `npm run build:app -- --dir` for a runnable bundle or set `NOVEL_STUDIO_KEEP_BUILD=1` to skip cleanup. Published packages in `release/v*/` and backups in `release/rollback/` stay separate.
+
 ## Contributing
 
 Use the [issue forms](https://github.com/qimiaojiyihou/novel-studio/issues/new/choose) for bugs, Codex integration problems and feature requests. See [Contributing](CONTRIBUTING.md#english) for isolated test libraries, checks and pull requests. Report possible manuscript exposure, credential leaks or access-control issues privately through the [security policy](SECURITY.md#english).

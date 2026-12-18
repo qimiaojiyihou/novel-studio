@@ -10,4 +10,5 @@ module.exports = async function verifyPackagedCodexRuntime(context) {
     const target = `${context.electronPlatformName}-${arch}`
     verifyCodexRuntime(path.join(resources, 'codex-runtime', target), target)
   }
+  require('./retain-builds.cjs').recordStage(context)
 }
